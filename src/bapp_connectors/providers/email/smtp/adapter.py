@@ -22,6 +22,7 @@ from bapp_connectors.core.dto import (
     OutboundMessage,
 )
 from bapp_connectors.core.ports import EmailPort
+from bapp_connectors.providers.email.inbox_ai import IMAP_UID, InboxAiClient
 from bapp_connectors.providers.email.smtp.client import IMAPClient, SMTPClient, resolve_message_id
 from bapp_connectors.providers.email.smtp.errors import classify_imap_error
 from bapp_connectors.providers.email.smtp.manifest import manifest
@@ -89,6 +90,11 @@ class SMTPEmailAdapter(EmailPort, InboxCapability):
             self.imap_client = None
 
     # ── BasePort ──
+
+    def get_ai_client(self) -> InboxAiClient | None:
+        """Read-only inbox facade, only when IMAP is configured (a send-only relay has
+        nothing to read). The raw SMTP/IMAP clients are never offered to an agent."""
+        return InboxAiClient(self, IMAP_UID) if self.imap_client is not None else None
 
     def validate_credentials(self) -> bool:
         missing = self.manifest.auth.validate_credentials(self.credentials)

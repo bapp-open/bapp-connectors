@@ -33,6 +33,7 @@ from bapp_connectors.providers.email.gmail.mappers import (
     gmail_send_to_report,
     outbound_to_raw_b64,
 )
+from bapp_connectors.providers.email.inbox_ai import GMAIL_MESSAGE_ID, InboxAiClient
 
 
 class GmailEmailAdapter(EmailPort, InboxCapability):
@@ -69,6 +70,10 @@ class GmailEmailAdapter(EmailPort, InboxCapability):
         self.client = GmailApiClient(http_client=http_client)
 
     # ── BasePort ──
+
+    def get_ai_client(self) -> InboxAiClient:
+        """Read-only inbox facade; the raw Gmail client is never offered to an agent."""
+        return InboxAiClient(self, GMAIL_MESSAGE_ID)
 
     def validate_credentials(self) -> bool:
         missing = self.manifest.auth.validate_credentials(self.credentials)
