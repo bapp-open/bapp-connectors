@@ -212,6 +212,28 @@ def test_real_delivery_is_still_parsed_as_json(adapter):
     assert event.payload["id"] == 5
 
 
+@pytest.mark.parametrize("style", ["X-WC-Webhook-{}", "X-Wc-Webhook-{}", "x-wc-webhook-{}"])
+def test_headers_are_read_whatever_their_case(adapter, style):
+    """Django's ``request.headers`` title-cases names (X-Wc-Webhook-Topic); proxies lower-case
+    them. An exact lookup stored every real delivery as ``unknown`` (babycribs.ro, Nov 2026)."""
+    import base64
+    import hashlib
+    import hmac
+
+    from bapp_connectors.core.dto import WebhookEventType
+
+    body = b'{"id": 18349, "status": "cancelled"}'
+    signature = base64.b64encode(hmac.new(b"cs_secret", body, hashlib.sha256).digest()).decode()
+    headers = {style.format("Topic"): "order.updated", style.format("Resource"): "order",
+               style.format("Delivery-ID"): "d-1", style.format("Signature"): signature}
+    event = adapter.parse_webhook(headers, body)
+    assert event.event_type == WebhookEventType.ORDER_UPDATED
+    assert event.provider_event_type == "order.updated"
+    assert event.idempotency_key == "d-1"
+    assert event.extra["resource"] == "order"
+    assert adapter.verify_webhook(headers, body, "cs_secret")
+
+
 def test_other_non_json_body_still_fails(adapter):
     import json
 

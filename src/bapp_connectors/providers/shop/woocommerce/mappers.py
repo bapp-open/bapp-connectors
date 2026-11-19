@@ -561,12 +561,31 @@ def related_products_from_woocommerce(data: dict) -> list[RelatedProductLink]:
 # ── Webhook mappers ──
 
 
+def webhook_header(headers: dict, name: str) -> str:
+    """A header by name, whatever its case.
+
+    HTTP header names are case-insensitive and every layer spells them its own way:
+    WooCommerce sends ``X-WC-Webhook-Topic``, Django's ``request.headers`` hands back
+    ``X-Wc-Webhook-Topic``, WSGI/ASGI and proxies lower-case them. An exact lookup missed
+    Django's form, so every delivery was stored as ``unknown`` and no order event fired.
+    """
+    if not headers:
+        return ""
+    if name in headers:
+        return str(headers[name] or "")
+    wanted = name.lower()
+    for key, value in headers.items():
+        if str(key).lower() == wanted:
+            return str(value or "")
+    return ""
+
+
 def webhook_event_from_woocommerce(headers: dict, payload: dict) -> WebhookEvent:
     """Map a WooCommerce webhook payload to a normalized WebhookEvent."""
-    topic = headers.get("X-WC-Webhook-Topic", headers.get("x-wc-webhook-topic", ""))
-    resource = headers.get("X-WC-Webhook-Resource", headers.get("x-wc-webhook-resource", ""))
-    event_id = headers.get("X-WC-Webhook-ID", headers.get("x-wc-webhook-id", ""))
-    delivery_id = headers.get("X-WC-Webhook-Delivery-ID", headers.get("x-wc-webhook-delivery-id", ""))
+    topic = webhook_header(headers, "X-WC-Webhook-Topic")
+    resource = webhook_header(headers, "X-WC-Webhook-Resource")
+    event_id = webhook_header(headers, "X-WC-Webhook-ID")
+    delivery_id = webhook_header(headers, "X-WC-Webhook-Delivery-ID")
 
     event_type = WOO_WEBHOOK_EVENT_MAP.get(topic, WebhookEventType.UNKNOWN)
 

@@ -77,6 +77,7 @@ from bapp_connectors.providers.shop.woocommerce.mappers import (
     variant_from_woocommerce,
     variant_to_woocommerce,
     webhook_event_from_woocommerce,
+    webhook_header,
     webhook_ping_from_woocommerce,
 )
 
@@ -661,10 +662,7 @@ class WooCommerceShopAdapter(
     def verify_webhook(self, headers: dict, body: bytes, secret: str = "") -> bool:
         """Verify WooCommerce webhook HMAC-SHA256 signature."""
         webhook_secret = secret or self.consumer_secret
-        signature = headers.get(
-            "X-WC-Webhook-Signature",
-            headers.get("x-wc-webhook-signature", ""),
-        )
+        signature = webhook_header(headers, "X-WC-Webhook-Signature")
         if not signature:
             return False
 
