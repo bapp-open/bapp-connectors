@@ -20,7 +20,7 @@ test:
       - .venv
   before_script:
     - pip install uv --quiet
-    - uv sync --extra dev --extra sftp --extra s3 --extra appstore --extra temu
+    - uv sync --extra dev --extra sftp --extra s3 --extra appstore --extra temu --extra mobilpay
   script:
     - uv run pytest tests/ -v --tb=short
     - uv run ruff check src/
