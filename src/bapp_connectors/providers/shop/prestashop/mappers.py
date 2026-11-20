@@ -382,6 +382,20 @@ def product_category_ids(data: dict) -> list[str]:
     return ids
 
 
+def _product_stock(data: dict) -> int | None:
+    """Stocul produsului. Webservice-ul PrestaShop il da in `quantity` (totalul din stock_availables,
+    randul id_product_attribute=0); `stock_quantity` ramane pentru raspunsurile care il au deja."""
+    for key in ("stock_quantity", "quantity"):
+        value = data.get(key)
+        if value is None or value == "":
+            continue
+        try:
+            return int(float(str(value)))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 def product_from_prestashop(data: dict, shop_url: str = "") -> Product:
     """Map a PrestaShop product response to a normalized Product DTO."""
     name = _extract_multilang_name(data.get("name", ""))
@@ -394,7 +408,7 @@ def product_from_prestashop(data: dict, shop_url: str = "") -> Product:
         name=name,
         price=Decimal(str(data.get("price", 0))) if data.get("price") else None,
         currency="",  # PrestaShop doesn't return currency per product
-        stock=int(data["stock_quantity"]) if data.get("stock_quantity") is not None else None,
+        stock=_product_stock(data),
         active=str(data.get("active", "1")) == "1",
         # `categories` ramine cum era (id-ul implicit) pentru codul vechi care il citea de acolo;
         # `category_ids` e cel pe care il asteapta aplicatia gazda cand leaga categoriile
@@ -417,6 +431,7 @@ def product_from_prestashop(data: dict, shop_url: str = "") -> Product:
                 "name",
                 "price",
                 "stock_quantity",
+                "quantity",
                 "active",
                 "id_category_default",
             )
