@@ -83,13 +83,17 @@ password. `ConnectionTestResult.details` carries the same per protocol
 | `starttls` | `tls_failed` | The TLS handshake failed |
 | `auth` | `auth_rejected` | Username or password rejected (the reply is quoted, with a hint for known codes) |
 | `auth` | `auth_unsupported` | The server offers no usable login on this connection |
+| `sender` | `sender_missing` | Login works, but the username is not an address and 'From Email' is empty |
 | any | `server_error` / `failed` | Anything else, with the server's reply or the error text |
 
 When the port does not answer (`connect_timeout`, `connect_refused`), the other
 usual submission port (587 or 465) is tried for 3 seconds, so the message can
 point at the one that is open. IMAP is checked only when the inbox is on; its
 failure is described in the message (same codes, `details["imap"]`) but does not
-fail the test, because sending still works. `SMTPClient.check()` and
+fail the test, because sending still works. A username that is not an email
+address (Exchange `DOMAIN\user`, an SES access key) needs 'From Email': without
+it the username would be the sender, so the test fails with `sender_missing`
+even though the login works. `SMTPClient.check()` and
 `IMAPClient.check()` raise the underlying `ConnectionCheckError`; `test_auth()`
 remains the boolean form. Sending is unchanged and still raises smtplib's errors.
 

@@ -188,8 +188,9 @@ def _auth_hint(response: str) -> str:
         return "This account needs an app password instead of its normal password."
     if "5.7.3" in text:
         return (
-            "On Exchange and Microsoft 365 this usually means a wrong password or sign-in name, an account that "
-            "needs an app password, or a shared mailbox, which cannot sign in itself."
+            "On Exchange and Microsoft 365 this usually means a wrong password or sign-in name (a local Exchange "
+            "may expect DOMAIN\\user instead of the email address), an account that needs an app password, or a "
+            "shared mailbox, which cannot sign in itself."
         )
     return (
         "Check the username (usually the full email address) and the password; accounts with two-step "

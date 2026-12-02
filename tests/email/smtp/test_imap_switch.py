@@ -19,6 +19,8 @@ BASE = {
     "port": "587",
     "username": "AKIA-user",
     "password": "secret",
+    # The SES username is an access key, not an address: the sender has to be given.
+    "from_email": "noreply@example.com",
 }
 
 

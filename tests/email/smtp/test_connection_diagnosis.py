@@ -245,6 +245,43 @@ def test_the_password_never_reaches_the_message(net):
     assert CREDS["password"] not in str(result.details)
 
 
+def test_exchange_rejection_mentions_the_domain_login_form(net):
+    net.smtp.return_value.login.side_effect = smtplib.SMTPAuthenticationError(535, b"5.7.3 Authentication unsuccessful")
+
+    result = run(net)
+
+    assert "DOMAIN\\user" in result.message
+
+
+# ── Sender ──
+
+
+def test_a_login_name_that_is_not_an_address_needs_a_from_email(net):
+    """Exchange local: se intra cu DOMENIU\\utilizator, iar fara From Email expeditorul ar fi chiar acel nume."""
+    result = run(net, username="CORP\\office")
+
+    assert not result.success
+    assert result.details["smtp"]["stage"] == "sender"
+    assert result.details["smtp"]["code"] == "sender_missing"
+    assert "'From Email'" in result.message
+    net.smtp.return_value.login.assert_called_once_with("CORP\\office", "s3cret-pass")
+
+
+def test_a_login_name_that_is_not_an_address_works_with_a_from_email(net):
+    result = run(net, username="CORP\\office", from_email="office@example.test")
+
+    assert result.success
+    assert result.message == "SMTP: OK"
+
+
+def test_a_relay_without_login_or_sender_is_left_to_the_caller(net):
+    """Fara utilizator si fara From Email expeditorul vine pe fiecare mesaj; testul nu are ce sa reproseze."""
+    result = run(net, username="", password="")
+
+    assert result.success
+    net.smtp.return_value.login.assert_not_called()
+
+
 # ── Success and IMAP ──
 
 

@@ -108,7 +108,7 @@ class SMTPEmailAdapter(EmailPort, InboxCapability):
         Sending is what the connection is for, so an IMAP failure is reported in the message
         without failing the test.
         """
-        smtp = self._failure(self.client, "smtp")
+        smtp = self._failure(self.client, "smtp") or self._sender_problem()
         if smtp:
             return ConnectionTestResult(success=False, message=f"SMTP: {smtp}", details={"smtp": smtp.as_details()})
 
@@ -118,6 +118,27 @@ class SMTPEmailAdapter(EmailPort, InboxCapability):
             message += f" | IMAP: {imap or 'OK'}"
             details["imap"] = imap.as_details() if imap else {"ok": True}
         return ConnectionTestResult(success=True, message=message, details=details)
+
+    def _sender_problem(self) -> ConnectionCheckError | None:
+        """A login name that is not an address (Exchange: DOMAIN\\user) cannot double as the sender.
+
+        Without 'From Email' the username is the sender, so every send would be refused
+        although the login itself works. No username and no 'From Email' is left alone:
+        such a relay gets its sender on each message.
+        """
+        sender = self.client.from_email
+        if not sender or "@" in sender:
+            return None
+        return ConnectionCheckError(
+            f"The login works, but there is no sender address: 'From Email' is empty and the username '{sender}' "
+            "is not an email address.",
+            protocol="smtp",
+            stage="sender",
+            code="sender_missing",
+            host=self.client.host,
+            port=self.client.port,
+            hint="Fill in 'From Email' with the mailbox to send from.",
+        )
 
     @staticmethod
     def _failure(client: SMTPClient | IMAPClient, protocol: str) -> ConnectionCheckError | None:
