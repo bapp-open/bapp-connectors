@@ -30,13 +30,13 @@ def test_imap_disabled_creates_no_imap_client():
 def test_imap_disabled_tests_only_smtp():
     adapter = SMTPEmailAdapter({**BASE, "imap_enabled": "false"})
     with (
-        patch.object(adapter.client, "test_auth", return_value=True),
-        patch("bapp_connectors.providers.email.smtp.adapter.IMAPClient.test_auth") as imap_auth,
+        patch.object(adapter.client, "check"),
+        patch("bapp_connectors.providers.email.smtp.adapter.IMAPClient.check") as imap_check,
     ):
         result = adapter.test_connection()
     assert result.success
     assert result.message == "SMTP: OK"
-    imap_auth.assert_not_called()
+    imap_check.assert_not_called()
 
 
 def test_imap_enabled_by_default_keeps_the_smtp_host_fallback():

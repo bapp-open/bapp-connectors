@@ -13,17 +13,27 @@ import imaplib
 import logging
 import re
 import smtplib
+import socket
 from email import policy
 from email.header import decode_header
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 from typing import TYPE_CHECKING
 
+from bapp_connectors.providers.email.smtp.errors import (
+    SUBMISSION_PORTS,
+    describe_imap_failure,
+    describe_smtp_failure,
+)
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from datetime import datetime
 
 logger = logging.getLogger(__name__)
+
+#: Seconds to wait on each of the other submission ports when the configured one does not answer.
+PORT_PROBE_TIMEOUT = 3
 
 
 def _validate_header(value: str, name: str) -> str:
@@ -90,28 +100,75 @@ class SMTPClient:
         self.from_email = from_email or username
         self.from_name = from_name
 
-    def _connect(self) -> smtplib.SMTP | smtplib.SMTP_SSL:
-        """Create and authenticate an SMTP connection."""
+    def _connect(self, stages: list[str] | None = None) -> smtplib.SMTP | smtplib.SMTP_SSL:
+        """Create and authenticate an SMTP connection.
+
+        `stages` receives each step's name as it starts ("connect", "starttls", "auth"),
+        so `check()` can tell which one failed.
+        """
+        stages = [] if stages is None else stages
+        stages.append("connect")
         if self.use_ssl:
             connection = smtplib.SMTP_SSL(self.host, self.port, timeout=self.timeout)
         else:
             connection = smtplib.SMTP(self.host, self.port, timeout=self.timeout)
 
-        if self.use_tls and not self.use_ssl:
-            connection.starttls()
+        try:
+            if self.use_tls and not self.use_ssl:
+                stages.append("starttls")
+                connection.starttls()
 
-        if self.username and self.password:
-            connection.login(self.username, self.password)
+            if self.username and self.password:
+                stages.append("auth")
+                connection.login(self.username, self.password)
+        except Exception:
+            with contextlib.suppress(Exception):
+                connection.quit()
+            raise
 
         return connection
 
     # ── Auth / Connection Test ──
 
-    def test_auth(self) -> bool:
-        """Test SMTP authentication by opening a connection."""
+    def check(self) -> None:
+        """Connect, secure and log in exactly as a send does, then hang up.
+
+        Raises ConnectionCheckError naming the step that failed and what to change.
+        """
+        stages: list[str] = []
         try:
-            connection = self._connect()
+            connection = self._connect(stages)
+        except Exception as exc:
+            raise describe_smtp_failure(
+                exc,
+                stage=stages[-1] if stages else "connect",
+                host=self.host,
+                port=self.port,
+                use_ssl=self.use_ssl,
+                use_tls=self.use_tls,
+                timeout=self.timeout,
+                probe_ports=self._other_open_ports,
+            ) from exc
+        with contextlib.suppress(Exception):
             connection.quit()
+
+    def _other_open_ports(self) -> list[int]:
+        """The usual submission ports, other than the configured one, that accept a TCP connection."""
+        found = []
+        for port in SUBMISSION_PORTS:
+            if port == self.port:
+                continue
+            try:
+                socket.create_connection((self.host, port), timeout=PORT_PROBE_TIMEOUT).close()
+            except OSError:
+                continue
+            found.append(port)
+        return found
+
+    def test_auth(self) -> bool:
+        """Whether `check()` passes; use `check()` to learn why it did not."""
+        try:
+            self.check()
             return True
         except Exception:
             return False
@@ -323,21 +380,49 @@ class IMAPClient:
         self.use_ssl = use_ssl
         self.timeout = timeout
 
-    def _connect(self) -> imaplib.IMAP4 | imaplib.IMAP4_SSL:
-        """Create and authenticate an IMAP connection."""
+    def _connect(self, stages: list[str] | None = None) -> imaplib.IMAP4 | imaplib.IMAP4_SSL:
+        """Create and authenticate an IMAP connection.
+
+        `stages` receives each step's name as it starts ("connect", "auth"),
+        so `check()` can tell which one failed.
+        """
+        stages = [] if stages is None else stages
+        stages.append("connect")
         if self.use_ssl:
             conn = imaplib.IMAP4_SSL(self.host, self.port, timeout=self.timeout)
         else:
             conn = imaplib.IMAP4(self.host, self.port, timeout=self.timeout)
 
-        conn.login(self.username, self.password)
+        stages.append("auth")
+        try:
+            conn.login(self.username, self.password)
+        except Exception:
+            with contextlib.suppress(Exception):
+                conn.logout()
+            raise
         return conn
 
-    def test_auth(self) -> bool:
-        """Test IMAP authentication by logging in and out."""
+    def check(self) -> None:
+        """Log in and out; raises ConnectionCheckError naming the step that failed and what to change."""
+        stages: list[str] = []
         try:
-            conn = self._connect()
+            conn = self._connect(stages)
+        except Exception as exc:
+            raise describe_imap_failure(
+                exc,
+                stage=stages[-1] if stages else "connect",
+                host=self.host,
+                port=self.port,
+                use_ssl=self.use_ssl,
+                timeout=self.timeout,
+            ) from exc
+        with contextlib.suppress(Exception):
             conn.logout()
+
+    def test_auth(self) -> bool:
+        """Whether `check()` passes; use `check()` to learn why it did not."""
+        try:
+            self.check()
             return True
         except Exception:
             return False

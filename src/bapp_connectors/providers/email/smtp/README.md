@@ -61,6 +61,38 @@ SMTP email integration for sending email messages via any standard SMTP server.
   supported. Each attachment keeps its MIME `content_type` (including parameters),
   bytes and `filename`; Unicode names use standard MIME header encoding.
 
+## Connection test
+
+`test_connection()` goes through the same steps as a send (connect, STARTTLS,
+login) and says which one failed, quoting the server's answer and what to change
+in the form. It never reports a closed port or a wrong SSL setting as a rejected
+password. `ConnectionTestResult.details` carries the same per protocol
+(`details["smtp"]`, `details["imap"]`) as `{"ok": False, "stage", "code", "host",
+"port", "summary", "hint", "server_response"}`, or `{"ok": True}`.
+
+| `stage` | `code` | Meaning |
+|---------|--------|---------|
+| `connect` | `dns` | The host name does not resolve |
+| `connect` | `connect_timeout` | No answer on the port: closed or behind a firewall |
+| `connect` | `connect_refused` | Nothing listens on the port |
+| `connect` | `ssl_mismatch` | 'Use SSL' is on, but the port speaks plain SMTP (STARTTLS) |
+| `connect` | `no_greeting` | Connected, no SMTP greeting (often an SSL port without 'Use SSL') |
+| `connect` | `greeting_rejected` | The server turned the client away (its 4xx/5xx reply is quoted) |
+| `connect` | `connect_failed` | Any other network error |
+| `starttls` | `starttls_unsupported` | The server does not offer STARTTLS |
+| `starttls` | `tls_failed` | The TLS handshake failed |
+| `auth` | `auth_rejected` | Username or password rejected (the reply is quoted, with a hint for known codes) |
+| `auth` | `auth_unsupported` | The server offers no usable login on this connection |
+| any | `server_error` / `failed` | Anything else, with the server's reply or the error text |
+
+When the port does not answer (`connect_timeout`, `connect_refused`), the other
+usual submission port (587 or 465) is tried for 3 seconds, so the message can
+point at the one that is open. IMAP is checked only when the inbox is on; its
+failure is described in the message (same codes, `details["imap"]`) but does not
+fail the test, because sending still works. `SMTPClient.check()` and
+`IMAPClient.check()` raise the underlying `ConnectionCheckError`; `test_auth()`
+remains the boolean form. Sending is unchanged and still raises smtplib's errors.
+
 ## Message identifiers and replies
 
 `OutboundMessage.message_id` remains the caller's correlation identifier. It can

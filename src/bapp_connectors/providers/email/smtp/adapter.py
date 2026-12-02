@@ -24,7 +24,7 @@ from bapp_connectors.core.dto import (
 from bapp_connectors.core.ports import EmailPort
 from bapp_connectors.providers.email.inbox_ai import IMAP_UID, InboxAiClient
 from bapp_connectors.providers.email.smtp.client import IMAPClient, SMTPClient, resolve_message_id
-from bapp_connectors.providers.email.smtp.errors import classify_imap_error
+from bapp_connectors.providers.email.smtp.errors import ConnectionCheckError, classify_imap_error
 from bapp_connectors.providers.email.smtp.manifest import manifest
 from bapp_connectors.providers.email.smtp.mappers import (
     extract_attachment_content,
@@ -101,22 +101,41 @@ class SMTPEmailAdapter(EmailPort, InboxCapability):
         return len(missing) == 0
 
     def test_connection(self) -> ConnectionTestResult:
+        """Check SMTP, then IMAP when the inbox is on.
+
+        A failure says which step broke (reaching the server, encryption, login) and what
+        to change; `details` carries the same per protocol under stable `stage`/`code` keys.
+        Sending is what the connection is for, so an IMAP failure is reported in the message
+        without failing the test.
+        """
+        smtp = self._failure(self.client, "smtp")
+        if smtp:
+            return ConnectionTestResult(success=False, message=f"SMTP: {smtp}", details={"smtp": smtp.as_details()})
+
+        message, details = "SMTP: OK", {"smtp": {"ok": True}}
+        if self.imap_client:
+            imap = self._failure(self.imap_client, "imap")
+            message += f" | IMAP: {imap or 'OK'}"
+            details["imap"] = imap.as_details() if imap else {"ok": True}
+        return ConnectionTestResult(success=True, message=message, details=details)
+
+    @staticmethod
+    def _failure(client: SMTPClient | IMAPClient, protocol: str) -> ConnectionCheckError | None:
+        """Run a client's `check()`: None when it passes, else why it did not."""
         try:
-            smtp_ok = self.client.test_auth()
-            if not smtp_ok:
-                return ConnectionTestResult(success=False, message="SMTP authentication failed")
-
-            imap_msg = ""
-            if self.imap_client:
-                imap_ok = self.imap_client.test_auth()
-                imap_msg = " | IMAP: OK" if imap_ok else " | IMAP: authentication failed"
-
-            return ConnectionTestResult(
-                success=True,
-                message=f"SMTP: OK{imap_msg}",
+            client.check()
+        except ConnectionCheckError as e:
+            return e
+        except Exception as e:  # check() describes what it raises; anything else is still reported, not raised
+            return ConnectionCheckError(
+                str(e) or type(e).__name__,
+                protocol=protocol,
+                stage="",
+                code="failed",
+                host=client.host,
+                port=client.port,
             )
-        except Exception as e:
-            return ConnectionTestResult(success=False, message=str(e))
+        return None
 
     # ── MessagingPort ──
 
