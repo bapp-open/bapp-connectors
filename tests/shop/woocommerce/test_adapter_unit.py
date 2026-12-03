@@ -239,3 +239,46 @@ def test_other_non_json_body_still_fails(adapter):
 
     with pytest.raises(json.JSONDecodeError):
         adapter.parse_webhook(PING_HEADERS, b"action=woocommerce_new_order&arg=5")
+
+
+# ── bulk_update_products: refusals are named, a bad id refuses only its row ──
+
+
+def test_bulk_update_reports_refused_rows_by_the_id_they_were_sent_as(adapter, fake):
+    from bapp_connectors.core.dto import ProductUpdate
+
+    fake.add("POST", "products/batch", {"update": [
+        {"id": 8967, "stock_quantity": 5},
+        {"id": 0, "error": {"code": "woocommerce_rest_product_invalid_id", "message": "Invalid ID.", "data": {"status": 400}}},
+    ]})
+    result = adapter.bulk_update_products([ProductUpdate(product_id="8967", stock=5), ProductUpdate(product_id="8972", stock=0)])
+    assert fake.last_call().kwargs["json"] == {"update": [
+        {"id": 8967, "stock_quantity": 5, "manage_stock": True},
+        {"id": 8972, "stock_quantity": 0, "manage_stock": True},
+    ]}
+    assert (result.succeeded, result.failed) == (1, 1)
+    assert result.errors == [{"product_id": "8972", "error": "Invalid ID.", "code": "woocommerce_rest_product_invalid_id"}]
+
+
+def test_bulk_update_a_sku_instead_of_an_id_refuses_only_that_row(adapter, fake):
+    # 03.12: `int('kokon/royal pik/518')` used to fail the whole batch before any request
+    from bapp_connectors.core.dto import ProductUpdate
+
+    fake.add("POST", "products/batch", {"update": [{"id": 8973, "stock_quantity": 12}]})
+    result = adapter.bulk_update_products([ProductUpdate(product_id="kokon/royal pik/518", stock=5),
+                                           ProductUpdate(product_id="8973", stock=12)])
+    assert fake.last_call().kwargs["json"]["update"] == [{"id": 8973, "stock_quantity": 12, "manage_stock": True}]
+    assert (result.succeeded, result.failed) == (1, 1)
+    assert result.errors[0]["product_id"] == "kokon/royal pik/518"
+    assert result.errors[0]["code"] == "invalid_product_id"
+
+
+def test_bulk_update_shop_down_raises_instead_of_reporting_success(adapter, fake):
+    from bapp_connectors.core.dto import ProductUpdate
+
+    def down(chunk):
+        raise ConnectionError("shop down")
+
+    adapter.client.batch_update_products = down
+    with pytest.raises(ConnectionError):
+        adapter.bulk_update_products([ProductUpdate(product_id="1", stock=1)])

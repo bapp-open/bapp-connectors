@@ -597,10 +597,24 @@ class WooCommerceShopAdapter(
 
         Sends all updates in a single API call. WooCommerce supports up to
         100 items per batch request.
+
+        WooCommerce answers HTTP 200 for the whole batch and puts a refused row in
+        ``update`` as ``{"id": ..., "error": {"code", "message"}}``; such a row is a
+        failure, reported in ``errors`` with the ``product_id`` it was sent as. A chunk
+        whose request fails reports every row of it; when no chunk reached the shop at
+        all the exception is raised, so the caller can tell a shop that is down from a
+        refused product.
         """
-        batch_items = []
+        errors = []
+        rows: list[tuple[str, dict]] = []  # (product_id as the caller sent it, batch item)
         for update in updates:
-            item: dict = {"id": int(update.product_id)}
+            try:
+                item: dict = {"id": int(update.product_id)}
+            except (TypeError, ValueError):
+                # a SKU or anything else that is not a WooCommerce id: refuse the row, not the whole batch
+                errors.append({"product_id": update.product_id, "error": f"not a WooCommerce product id: {update.product_id!r}",
+                               "code": "invalid_product_id"})
+                continue
             if update.stock is not None:
                 item["stock_quantity"] = update.stock
                 item["manage_stock"] = True
@@ -614,19 +628,37 @@ class WooCommerceShopAdapter(
                 item["sku"] = update.sku
             if update.extra:
                 item.update(update.extra)
-            batch_items.append(item)
+            rows.append((update.product_id, item))
 
-        errors = []
         succeeded = 0
+        reached = False
+        first_exc: Exception | None = None
         # WooCommerce batch limit is 100 per request
-        for i in range(0, len(batch_items), 100):
-            chunk = batch_items[i : i + 100]
+        for i in range(0, len(rows), 100):
+            sent_as = [product_id for product_id, _ in rows[i : i + 100]]
+            chunk = [item for _, item in rows[i : i + 100]]
             try:
-                result = self.client.batch_update_products(chunk)
-                updated = result.get("update", [])
-                succeeded += len(updated)
+                result = self.client.batch_update_products(chunk) or {}
             except Exception as e:
-                errors.append({"chunk_offset": i, "error": str(e)})
+                first_exc = first_exc or e
+                errors.extend({"product_id": product_id, "error": str(e)} for product_id in sent_as)
+                continue
+            reached = True
+            updated = result.get("update", []) if isinstance(result, dict) else []
+            for position, row in enumerate(updated):
+                error = row.get("error") if isinstance(row, dict) else None
+                if not error:
+                    succeeded += 1
+                    continue
+                # the shop answers in the order it was asked; the row's own id may be 0 on a refusal
+                product_id = sent_as[position] if position < len(sent_as) else str(row.get("id", ""))
+                if isinstance(error, dict):
+                    errors.append({"product_id": product_id, "error": str(error.get("message") or error.get("code") or error),
+                                   "code": str(error.get("code") or "")})
+                else:
+                    errors.append({"product_id": product_id, "error": str(error)})
+        if first_exc is not None and not reached:
+            raise first_exc
 
         return BulkResult(
             total=len(updates),
