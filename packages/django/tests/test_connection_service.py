@@ -208,4 +208,4 @@ def test_provider_detail_exposes_field_layout():
     assert spans["host"] == 16 and spans["port"] == 8
     settings = {s["name"]: s for s in ConnectionService.get_provider_detail("shop", "woocommerce")["settings"]}
     assert all("colspan" in s and "group" in s for s in settings.values())
-    assert settings["prices_include_vat"]["colspan"] == 12 and settings["prices_include_vat"]["group"]
+    assert settings["prices_include_vat"]["colspan"] == 24 and settings["prices_include_vat"]["group"]
