@@ -120,10 +120,12 @@ class BappErpApiClient:
     def get_capabilities(self) -> dict:
         return self.run_task(TASK_CAPABILITIES)
 
-    def print_file(self, url: str, device: str, printer: str, copies: int) -> dict:
-        return self.run_task(
-            TASK_PRINT, {"url": url, "device": device, "printer": printer, "copies": copies}, idempotent=False
-        )
+    def print_file(self, url: str, device: str, printer: str, copies: int, paper: str = "") -> dict:
+        options = {"url": url, "device": device, "printer": printer, "copies": copies}
+        # sent only when asked for: an ERP released before `paper` refuses an option it does not know
+        if paper:
+            options["paper"] = paper
+        return self.run_task(TASK_PRINT, options, idempotent=False)
 
     def send_sms(self, recipients: list[str], body: str, phone: str) -> dict:
         return self.run_task(TASK_SEND_SMS, {"recipients": recipients, "body": body, "phone": phone}, idempotent=False)

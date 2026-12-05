@@ -116,6 +116,18 @@ def test_print_posts_task_with_token_header_only(http):
     assert result == {"device": "d1", "device_alias": "Reception", "printer": "HP"}
 
 
+def test_print_sends_paper_when_given(http):
+    adapter, _ = make_adapter(http)
+    adapter.print_file("https://x.test/label.pdf", device="d1", printer="Zebra", copies=1, paper="50x35mm")
+    assert http.last_call().kwargs["json"] == {
+        "url": "https://x.test/label.pdf",
+        "device": "d1",
+        "printer": "Zebra",
+        "copies": 1,
+        "paper": "50x35mm",
+    }
+
+
 def test_default_http_client_is_built_without_registry():
     adapter = BappErpAdapter(credentials={"token": TOKEN})
     assert adapter.client.http.base_url == "https://panel.bapp.ro/api/"
