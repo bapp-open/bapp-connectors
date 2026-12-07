@@ -13,7 +13,11 @@ from unittest import mock
 import pytest
 import requests
 
-from bapp_connectors.providers.messaging.meta_onboarding import MetaOnboardingClient, MetaOnboardingError
+from bapp_connectors.providers.messaging.meta_onboarding import (
+    MAX_RESULT_PAGES,
+    MetaOnboardingClient,
+    MetaOnboardingError,
+)
 
 APP_ID = "712878213893595"
 APP_SECRET = "app-secret-value"
@@ -36,7 +40,7 @@ def _client(*answers) -> MetaOnboardingClient:
 
 def test_default_http_client_targets_graph_version():
     client = MetaOnboardingClient(APP_ID, APP_SECRET)
-    assert client.http.base_url == "https://graph.facebook.com/v21.0/"
+    assert client.http.base_url == "https://graph.facebook.com/v26.0/"
     assert MetaOnboardingClient(APP_ID, APP_SECRET, api_version="v22.0").http.base_url == (
         "https://graph.facebook.com/v22.0/"
     )
@@ -126,6 +130,34 @@ def test_list_pages_follows_paging():
     assert second.kwargs["params"]["after"] == "CUR"
 
 
+def test_list_phone_numbers_follows_paging():
+    client = _client(
+        _response(
+            {
+                "data": [{"id": "PN1", "display_phone_number": "+40 721 000 111", "verified_name": "Firma"}],
+                "paging": {"cursors": {"after": "CUR"}, "next": "https://graph.facebook.com/next"},
+            }
+        ),
+        _response({"data": [{"id": "PN2", "display_phone_number": "+40 721 000 222"}], "paging": {"cursors": {}}}),
+    )
+    numbers = client.list_phone_numbers("WABA1", TOKEN)
+    assert [n["id"] for n in numbers] == ["PN1", "PN2"]
+    first, second = client.http.call.call_args_list
+    assert first.args == ("GET", "WABA1/phone_numbers")
+    assert first.kwargs["params"] == {"fields": "id,display_phone_number,verified_name", "access_token": TOKEN}
+    assert second.kwargs["params"]["after"] == "CUR"
+
+
+def test_listing_stops_after_page_cap():
+    endless = {
+        "data": [{"id": "PN"}],
+        "paging": {"cursors": {"after": "CUR"}, "next": "https://graph.facebook.com/next"},
+    }
+    client = _client(*[_response(endless) for _ in range(MAX_RESULT_PAGES + 5)])
+    assert len(client.list_phone_numbers("WABA1", TOKEN)) == MAX_RESULT_PAGES
+    assert client.http.call.call_count == MAX_RESULT_PAGES
+
+
 def test_subscribe_and_unsubscribe_page():
     client = _client(_response({"success": True}), _response({"success": True}))
     client.subscribe_page("PAGE1", "PAGE-TOKEN", ["messages", "messaging_postbacks"])
@@ -182,7 +214,7 @@ def test_http_error_without_graph_body():
 
 def test_network_error_does_not_leak_url_secrets():
     leaky = requests.ConnectionError(
-        f"Max retries exceeded with url: /v21.0/oauth/access_token?client_secret={APP_SECRET}&code=ES-CODE"
+        f"Max retries exceeded with url: /v26.0/oauth/access_token?client_secret={APP_SECRET}&code=ES-CODE"
     )
     client = _client(leaky)
     with pytest.raises(MetaOnboardingError) as caught:

@@ -19,6 +19,9 @@ from bapp_connectors.core.http import ResilientHttpClient
 GRAPH_BASE_URL = "https://graph.facebook.com/{api_version}/"
 PHONE_NUMBER_FIELDS = "display_phone_number,verified_name,quality_rating,code_verification_status"
 PAGE_FIELDS = "id,name,access_token,tasks"
+WABA_PHONE_NUMBER_FIELDS = "id,display_phone_number,verified_name"
+# Result pages followed by a listing; a company has a handful of pages / numbers, never thousands.
+MAX_RESULT_PAGES = 20
 
 # Request parameters whose values are secrets, scrubbed from every error message.
 _SECRET_PARAMS = ("access_token", "client_secret", "code", "fb_exchange_token")
@@ -40,7 +43,7 @@ class MetaOnboardingClient:
         self,
         app_id: str,
         app_secret: str,
-        api_version: str = "v21.0",
+        api_version: str = "v26.0",
         http_client: ResilientHttpClient | None = None,
     ):
         self.app_id = app_id
@@ -99,20 +102,17 @@ class MetaOnboardingClient:
     def get_phone_number(self, phone_number_id: str, token: str) -> dict:
         return self._request("GET", phone_number_id, {"fields": PHONE_NUMBER_FIELDS, "access_token": token})
 
+    def list_phone_numbers(self, waba_id: str, token: str) -> list[dict]:
+        """The WABA's phone numbers (id, display_phone_number, verified_name), across all result pages.
+
+        Embedded Signup for WhatsApp Business app users (coexistence) reports only the WABA id."""
+        return self._list(f"{waba_id}/phone_numbers", {"fields": WABA_PHONE_NUMBER_FIELDS, "access_token": token})
+
     # ── Messenger pages ──
 
     def list_pages(self, user_token: str) -> list[dict]:
         """Every page the user granted, each with its own page token, across all result pages."""
-        pages: list[dict] = []
-        params: dict[str, Any] = {"fields": PAGE_FIELDS, "access_token": user_token}
-        while True:
-            body = self._request("GET", "me/accounts", dict(params))
-            pages.extend(body.get("data") or [])
-            paging = body.get("paging") or {}
-            after = (paging.get("cursors") or {}).get("after")
-            if not paging.get("next") or not after:
-                return pages
-            params["after"] = after
+        return self._list("me/accounts", {"fields": PAGE_FIELDS, "access_token": user_token})
 
     def subscribe_page(self, page_id: str, page_token: str, fields: list[str]) -> None:
         """Send the page's webhooks (`fields`, e.g. messages, messaging_postbacks) to this app."""
@@ -123,6 +123,20 @@ class MetaOnboardingClient:
         self._expect_success(self._request("DELETE", f"{page_id}/subscribed_apps", {"access_token": page_token}))
 
     # ── Internals ──
+
+    def _list(self, path: str, params: dict[str, Any]) -> list[dict]:
+        """A Graph listing, following the `after` cursor for at most `MAX_RESULT_PAGES` result pages."""
+        items: list[dict] = []
+        params = dict(params)
+        for _ in range(MAX_RESULT_PAGES):
+            body = self._request("GET", path, dict(params))
+            items.extend(body.get("data") or [])
+            paging = body.get("paging") or {}
+            after = (paging.get("cursors") or {}).get("after")
+            if not paging.get("next") or not after:
+                break
+            params["after"] = after
+        return items
 
     def _request(
         self,
