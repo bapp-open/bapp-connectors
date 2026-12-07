@@ -296,59 +296,99 @@ def inbound_message_from_whatsapp(msg: dict, wa_contacts: list[dict] | None = No
     )
 
 
+def _echo_from_whatsapp(echo: dict) -> InboundMessage:
+    """Parse a coexistence echo (a message the business sent from the phone app).
+
+    `sender` is the business number; the customer it went to is in `extra['to']`.
+    """
+    message = inbound_message_from_whatsapp(echo)
+    return message.model_copy(update={"extra": {**message.extra, "to": echo.get("to", "")}})
+
+
+def _append_unique(items: list[str], item: str) -> None:
+    if item and item not in items:
+        items.append(item)
+
+
 def webhook_event_from_whatsapp(data: dict) -> WebhookEvent:
     """Parse a Meta webhook payload into a normalized WebhookEvent.
 
-    Meta wraps everything in: { object, entry: [{ changes: [{ value, field }] }] }
+    Meta wraps everything in: { object, entry: [{ id, changes: [{ value, field }] }] }
+    and may batch several entries (WABAs) and changes in one delivery, so every
+    change is read, by `field`:
+      - `messages`: customer messages (`inbound_messages`) and delivery `statuses`
+      - `smb_message_echoes`: messages the business sent from the phone app (`outbound_echoes`)
+      - `account_update`: raw account notices (`account_updates`)
+    `payload` stays the first change's value.
     """
-    # Extract the first change value
-    entries = data.get("entry", [])
-    value = {}
-    if entries:
-        changes = entries[0].get("changes", [])
-        if changes:
-            value = changes[0].get("value", {})
+    first_value: dict | None = None
+    first_metadata: dict = {}
+    inbound: list[InboundMessage] = []
+    contacts: list[dict] = []
+    statuses: list[dict] = []
+    echoes: list[InboundMessage] = []
+    account_updates: list[dict] = []
+    phone_number_ids: list[str] = []
+    waba_ids: list[str] = []
 
-    messages = value.get("messages", [])
-    statuses = value.get("statuses", [])
-    contacts = value.get("contacts", [])
-    metadata = value.get("metadata", {})
+    for entry in data.get("entry") or []:
+        _append_unique(waba_ids, str(entry.get("id") or ""))
+        for change in entry.get("changes") or []:
+            value = change.get("value") or {}
+            if first_value is None:
+                first_value = value
+                first_metadata = value.get("metadata", {})
+            _append_unique(phone_number_ids, str(value.get("metadata", {}).get("phone_number_id") or ""))
 
-    # Determine event type
-    if messages:
+            field = change.get("field") or "messages"
+            if field == "messages":
+                value_contacts = value.get("contacts", [])
+                contacts.extend(value_contacts)
+                inbound.extend(inbound_message_from_whatsapp(m, value_contacts) for m in value.get("messages", []))
+                statuses.extend(value.get("statuses", []))
+            elif field == "smb_message_echoes":
+                echoes.extend(_echo_from_whatsapp(e) for e in value.get("message_echoes", []))
+            elif field == "account_update":
+                account_updates.append(value)
+
+    # Determine event type: messages > statuses > echoes > account_update
+    event_id = ""
+    if inbound:
         event_type = WebhookEventType.MESSAGE_RECEIVED
         provider_event_type = "messages"
+        event_id = inbound[0].message_id
     elif statuses:
-        first_status = statuses[0].get("status", "") if statuses else ""
-        event_type = WHATSAPP_STATUS_MAP.get(first_status, WebhookEventType.UNKNOWN)
+        event_type = WHATSAPP_STATUS_MAP.get(statuses[0].get("status", ""), WebhookEventType.UNKNOWN)
         provider_event_type = "message_status"
+        event_id = statuses[0].get("id", "")
+    elif echoes:
+        event_type = WebhookEventType.MESSAGE_SENT
+        provider_event_type = "smb_message_echoes"
+        event_id = echoes[0].message_id
+    elif account_updates:
+        event_type = WebhookEventType.UNKNOWN
+        provider_event_type = "account_update"
     else:
         event_type = WebhookEventType.UNKNOWN
         provider_event_type = "unknown"
-
-    # Build inbound messages for the payload
-    inbound = [inbound_message_from_whatsapp(m, contacts) for m in messages]
-
-    # Use first message/status ID as event ID
-    event_id = ""
-    if messages:
-        event_id = messages[0].get("id", "")
-    elif statuses:
-        event_id = statuses[0].get("id", "")
 
     return WebhookEvent(
         event_id=event_id,
         event_type=event_type,
         provider="whatsapp",
         provider_event_type=provider_event_type,
-        payload=value,
+        payload=first_value or {},
         idempotency_key=event_id,
         received_at=datetime.now(UTC),
         extra={
-            "metadata": metadata,
+            "metadata": first_metadata,
             "contacts": contacts,
             "inbound_messages": [m.model_dump() for m in inbound],
             "statuses": statuses,
+            "outbound_echoes": [m.model_dump() for m in echoes],
+            "account_updates": account_updates,
+            "phone_number_ids": phone_number_ids,
+            "waba_ids": waba_ids,
         },
         provider_meta=ProviderMeta(
             provider="whatsapp",

@@ -283,6 +283,45 @@ class TestWebhookEvent:
             adapter.parse_webhook({}, b"not json")
 
 
+# ── Webhook: all entries, phone-app echoes, account_update ──
+
+
+def _msg(message_id: str, sender: str) -> dict:
+    """A minimal Meta text message."""
+    return {"from": sender, "id": message_id, "timestamp": "1765100000", "type": "text", "text": {"body": "Salut"}}
+
+
+def test_webhook_collects_messages_from_all_entries():
+    data = {"object": "whatsapp_business_account", "entry": [
+        {"id": "W1", "changes": [{"field": "messages", "value": {"metadata": {"phone_number_id": "P1"}, "messages": [_msg("m1", "40711")]}}]},
+        {"id": "W2", "changes": [{"field": "messages", "value": {"metadata": {"phone_number_id": "P2"}, "messages": [_msg("m2", "40722")]}}]},
+    ]}
+    event = webhook_event_from_whatsapp(data)
+    assert [m["message_id"] for m in event.extra["inbound_messages"]] == ["m1", "m2"]
+    assert event.extra["phone_number_ids"] == ["P1", "P2"]
+    assert event.extra["waba_ids"] == ["W1", "W2"]
+
+
+def test_webhook_echo_is_message_sent():
+    data = {"object": "whatsapp_business_account", "entry": [{"id": "W1", "changes": [{"field": "smb_message_echoes",
+        "value": {"metadata": {"phone_number_id": "P1", "display_phone_number": "40756082855"},
+                  "message_echoes": [{"id": "e1", "from": "40756082855", "to": "40711", "timestamp": "1765100000", "type": "text", "text": {"body": "Salut"}}]}}]}]}
+    event = webhook_event_from_whatsapp(data)
+    assert event.event_type == WebhookEventType.MESSAGE_SENT
+    assert event.provider_event_type == "smb_message_echoes"
+    echo = event.extra["outbound_echoes"][0]
+    assert (echo["message_id"], echo["body"], echo["extra"]["to"]) == ("e1", "Salut", "40711")
+    assert event.idempotency_key == "e1"
+
+
+def test_webhook_account_update_collected():
+    data = {"object": "whatsapp_business_account", "entry": [{"id": "W1", "changes": [{"field": "account_update",
+        "value": {"event": "PARTNER_REMOVED", "waba_info": {"waba_id": "W1"}}}]}]}
+    event = webhook_event_from_whatsapp(data)
+    assert event.provider_event_type == "account_update"
+    assert event.extra["account_updates"][0]["event"] == "PARTNER_REMOVED"
+
+
 # ── Credentials ──
 
 

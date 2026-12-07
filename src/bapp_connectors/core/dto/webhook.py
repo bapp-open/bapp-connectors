@@ -55,6 +55,7 @@ class WebhookEventType(StrEnum):
     MESSAGE_RECEIVED = "message.received"
     MESSAGE_DELIVERED = "message.delivered"
     MESSAGE_FAILED = "message.failed"
+    MESSAGE_SENT = "message.sent"  # sent outside the API (e.g. from the phone app), echoed back
 
     # Storage
     FILE_CREATED = "file.created"
