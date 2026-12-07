@@ -322,6 +322,14 @@ def test_webhook_account_update_collected():
     assert event.extra["account_updates"][0]["event"] == "PARTNER_REMOVED"
 
 
+def test_webhook_null_metadata_is_tolerated():
+    data = {"object": "whatsapp_business_account", "entry": [{"id": "W1", "changes": [{"field": "account_update",
+        "value": {"metadata": None, "event": "VERIFIED_ACCOUNT"}}]}]}
+    event = webhook_event_from_whatsapp(data)
+    assert event.extra["metadata"] == {}
+    assert event.extra["phone_number_ids"] == []
+
+
 # ── Credentials ──
 
 

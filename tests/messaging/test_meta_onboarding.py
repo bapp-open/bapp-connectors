@@ -32,6 +32,15 @@ def _response(body, status: int = 200) -> requests.Response:
     return response
 
 
+BEARER = {"Authorization": f"Bearer {TOKEN}"}
+
+
+def _assert_no_token_in_url(call, token: str = TOKEN) -> None:
+    """The token travels only in the Authorization header, never as a query parameter."""
+    assert "access_token" not in call.kwargs.get("params", {})
+    assert token not in str(call.args) and token not in str(call.kwargs.get("params"))
+
+
 def _client(*answers) -> MetaOnboardingClient:
     http = mock.Mock()
     http.call.side_effect = list(answers)
@@ -50,8 +59,10 @@ def test_exchange_code_sends_app_credentials():
     client = _client(_response({"access_token": TOKEN, "token_type": "bearer"}))
     assert client.exchange_code("ES-CODE") == TOKEN
     call = client.http.call.call_args
+    # Meta documents only GET with query parameters for this exchange; no bearer token here.
     assert call.args == ("GET", "oauth/access_token")
     assert call.kwargs["params"] == {"client_id": APP_ID, "client_secret": APP_SECRET, "code": "ES-CODE"}
+    assert "headers" not in call.kwargs
 
 
 def test_long_lived_user_token_uses_fb_exchange_token():
@@ -78,9 +89,11 @@ def test_subscribe_and_unsubscribe_waba():
     client.unsubscribe_waba("WABA1", TOKEN)
     subscribe, unsubscribe = client.http.call.call_args_list
     assert subscribe.args == ("POST", "WABA1/subscribed_apps")
-    assert subscribe.kwargs["params"] == {"access_token": TOKEN}
+    assert subscribe.kwargs["headers"] == BEARER
     assert unsubscribe.args == ("DELETE", "WABA1/subscribed_apps")
-    assert unsubscribe.kwargs["params"] == {"access_token": TOKEN}
+    assert unsubscribe.kwargs["headers"] == BEARER
+    _assert_no_token_in_url(subscribe)
+    _assert_no_token_in_url(unsubscribe)
 
 
 def test_success_false_raises():
@@ -95,7 +108,9 @@ def test_register_phone_payload():
     call = client.http.call.call_args
     assert call.args == ("POST", "PHONE1/register")
     assert call.kwargs["json"] == {"messaging_product": "whatsapp", "pin": "123456"}
-    assert call.kwargs["params"] == {"access_token": TOKEN}
+    assert call.kwargs["headers"] == BEARER
+    assert "123456" not in str(call.kwargs["params"])
+    _assert_no_token_in_url(call)
 
 
 def test_get_phone_number_fields():
@@ -106,8 +121,8 @@ def test_get_phone_number_fields():
     assert call.args == ("GET", "PHONE1")
     assert call.kwargs["params"] == {
         "fields": "display_phone_number,verified_name,quality_rating,code_verification_status",
-        "access_token": TOKEN,
     }
+    assert call.kwargs["headers"] == BEARER
 
 
 def test_list_pages_follows_paging():
@@ -125,9 +140,12 @@ def test_list_pages_follows_paging():
     first, second = client.http.call.call_args_list
     assert first.args == ("GET", "me/accounts")
     assert first.kwargs["params"]["fields"] == "id,name,access_token,tasks"
-    assert first.kwargs["params"]["access_token"] == TOKEN
+    assert first.kwargs["headers"] == BEARER
     assert "after" not in first.kwargs["params"]
     assert second.kwargs["params"]["after"] == "CUR"
+    assert second.kwargs["headers"] == BEARER
+    _assert_no_token_in_url(first)
+    _assert_no_token_in_url(second)
 
 
 def test_list_phone_numbers_follows_paging():
@@ -144,8 +162,10 @@ def test_list_phone_numbers_follows_paging():
     assert [n["id"] for n in numbers] == ["PN1", "PN2"]
     first, second = client.http.call.call_args_list
     assert first.args == ("GET", "WABA1/phone_numbers")
-    assert first.kwargs["params"] == {"fields": "id,display_phone_number,verified_name", "access_token": TOKEN}
+    assert first.kwargs["params"] == {"fields": "id,display_phone_number,verified_name"}
+    assert first.kwargs["headers"] == BEARER
     assert second.kwargs["params"]["after"] == "CUR"
+    _assert_no_token_in_url(second)
 
 
 def test_listing_stops_after_page_cap():
@@ -164,12 +184,13 @@ def test_subscribe_and_unsubscribe_page():
     client.unsubscribe_page("PAGE1", "PAGE-TOKEN")
     subscribe, unsubscribe = client.http.call.call_args_list
     assert subscribe.args == ("POST", "PAGE1/subscribed_apps")
-    assert subscribe.kwargs["params"] == {
-        "subscribed_fields": "messages,messaging_postbacks",
-        "access_token": "PAGE-TOKEN",
-    }
+    assert subscribe.kwargs["params"] == {"subscribed_fields": "messages,messaging_postbacks"}
+    assert subscribe.kwargs["headers"] == {"Authorization": "Bearer PAGE-TOKEN"}
     assert unsubscribe.args == ("DELETE", "PAGE1/subscribed_apps")
-    assert unsubscribe.kwargs["params"] == {"access_token": "PAGE-TOKEN"}
+    assert unsubscribe.kwargs["params"] == {}
+    assert unsubscribe.kwargs["headers"] == {"Authorization": "Bearer PAGE-TOKEN"}
+    _assert_no_token_in_url(subscribe, "PAGE-TOKEN")
+    _assert_no_token_in_url(unsubscribe, "PAGE-TOKEN")
 
 
 def test_graph_error_raises_without_token():

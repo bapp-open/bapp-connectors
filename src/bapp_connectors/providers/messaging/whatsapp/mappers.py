@@ -335,10 +335,11 @@ def webhook_event_from_whatsapp(data: dict) -> WebhookEvent:
         _append_unique(waba_ids, str(entry.get("id") or ""))
         for change in entry.get("changes") or []:
             value = change.get("value") or {}
+            metadata = value.get("metadata") or {}
             if first_value is None:
                 first_value = value
-                first_metadata = value.get("metadata", {})
-            _append_unique(phone_number_ids, str(value.get("metadata", {}).get("phone_number_id") or ""))
+                first_metadata = metadata
+            _append_unique(phone_number_ids, str(metadata.get("phone_number_id") or ""))
 
             field = change.get("field") or "messages"
             if field == "messages":
