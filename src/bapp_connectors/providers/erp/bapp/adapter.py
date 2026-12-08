@@ -104,9 +104,9 @@ class BappErpAdapter(ErpPort, MessagingPort):
         self._ensure_base_url()
         return self.client.get_capabilities()
 
-    def print_file(self, url: str, device: str = "", printer: str = "", copies: int = 1) -> dict:
+    def print_file(self, url: str, device: str = "", printer: str = "", copies: int = 1, paper: str = "") -> dict:
         self._ensure_base_url()
-        return self.client.print_file(url, device, printer, copies)
+        return self.client.print_file(url, device, printer, copies, paper)
 
     def send_sms(self, recipients: list[str], body: str, phone: str = "") -> dict:
         self._ensure_base_url()

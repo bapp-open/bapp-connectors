@@ -20,8 +20,12 @@ class ErpPort(BasePort):
         ...
 
     @abstractmethod
-    def print_file(self, url: str, device: str = "", printer: str = "", copies: int = 1) -> dict:
-        """Print the file at ``url``. Returns ``{'device', 'device_alias', 'printer'}``."""
+    def print_file(self, url: str, device: str = "", printer: str = "", copies: int = 1, paper: str = "") -> dict:
+        """Print the file at ``url``. Returns ``{'device', 'device_alias', 'printer'}``.
+
+        ``paper`` is a paper name (``A4``, ``Letter``) or a label size in millimetres
+        (``50x35mm``); empty means the device default, A4.
+        """
         ...
 
     @abstractmethod
