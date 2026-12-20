@@ -352,6 +352,11 @@ STRIPE_WEBHOOK_EVENT_MAP: dict[str, WebhookEventType] = {
     "customer.subscription.deleted": WebhookEventType.SUBSCRIPTION_CANCELLED,
     # Subscription invoices (recurring payment success/failure)
     "invoice.payment_succeeded": WebhookEventType.SUBSCRIPTION_PAYMENT_SUCCEEDED,
+    "invoice.paid": WebhookEventType.SUBSCRIPTION_PAYMENT_SUCCEEDED,
+    "invoice.payment_action_required": WebhookEventType.SUBSCRIPTION_PAYMENT_ACTION_REQUIRED,
+    "checkout.session.expired": WebhookEventType.CHECKOUT_EXPIRED,
+    "customer.subscription.pending_update_applied": WebhookEventType.SUBSCRIPTION_UPDATED,
+    "customer.subscription.pending_update_expired": WebhookEventType.SUBSCRIPTION_UPDATED,
     "invoice.payment_failed": WebhookEventType.SUBSCRIPTION_PAYMENT_FAILED,
 }
 

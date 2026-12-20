@@ -40,6 +40,8 @@ class WebhookEventType(StrEnum):
     SUBSCRIPTION_CANCELLED = "subscription.cancelled"
     SUBSCRIPTION_PAYMENT_SUCCEEDED = "subscription.payment_succeeded"
     SUBSCRIPTION_PAYMENT_FAILED = "subscription.payment_failed"
+    SUBSCRIPTION_PAYMENT_ACTION_REQUIRED = "subscription.payment_action_required"
+    CHECKOUT_EXPIRED = "checkout.expired"
     SUBSCRIPTION_RENEWED = "subscription.renewed"
     SUBSCRIPTION_EXPIRED = "subscription.expired"
 
