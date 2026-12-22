@@ -11,6 +11,7 @@ HTTP client itself uses NoAuth.
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
@@ -31,7 +32,7 @@ from bapp_connectors.core.dto import (
     PaginatedResult,
     UploadedAdMedia,
 )
-from bapp_connectors.core.errors import PermanentProviderError, UnsupportedFeatureError, ValidationError
+from bapp_connectors.core.errors import PermanentProviderError, ProviderError, UnsupportedFeatureError, ValidationError
 from bapp_connectors.core.http import NoAuth, ResilientHttpClient
 from bapp_connectors.core.ports import AdsPort
 from bapp_connectors.providers.ads.tiktok.client import TikTokAdsClient
@@ -368,15 +369,41 @@ class TikTokAdsAdapter(AdsPort, CreativeUploadCapability, OAuthCapability):
         since = since or until - timedelta(days=7)
         id_dimension = level_id_dimension(level)
 
+        if since.date() > until.date():
+            raise ValidationError("Invalid TikTok Ads date range.")
+        currency = self.client._account_currency()
         params: dict = {
+            "report_type": "BASIC",
             "data_level": DATA_LEVELS[level],
             "dimensions": [id_dimension, "stat_time_day"],
             "metrics": REPORT_METRICS,
-            "start_date": since.strftime("%Y-%m-%d"),
-            "end_date": until.strftime("%Y-%m-%d"),
+            "page_size": 1000,
         }
         if entity_id and level != AdInsightsLevel.ACCOUNT:
-            params["filtering"] = [{"field_name": f"{id_dimension}s", "filter_type": "IN", "filter_value": [entity_id]}]
+            params["filtering"] = [
+                {"field_name": f"{id_dimension}s", "filter_type": "IN", "filter_value": json.dumps([entity_id])}
+            ]
 
-        data = self.client.get_report(params)
-        return [insights_from_tiktok(row, level) for row in data.get("list", [])]
+        # Daily buckets let us concatenate disjoint inclusive periods without double counting.
+        start = since.date()
+        rows = []
+        while start <= until.date():
+            end = min(start + timedelta(days=29), until.date())
+            page = 1
+            while True:
+                data = self.client.get_report(
+                    dict(params, start_date=start.isoformat(), end_date=end.isoformat(), page=page)
+                )
+                for raw in data["list"]:
+                    item = insights_from_tiktok(raw, level)
+                    rows.append(item.model_copy(update={"currency": currency}))
+                info = data.get("page_info") or {}
+                if int(info.get("page", page)) != page:
+                    raise ProviderError("Unexpected TikTok Ads report page.")
+                if page >= int(info.get("total_page", 1)):
+                    break
+                if page >= 100 or not data["list"]:
+                    raise ProviderError("Incomplete TikTok Ads report.")
+                page += 1
+            start = end + timedelta(days=1)
+        return rows

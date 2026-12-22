@@ -1,5 +1,5 @@
 """
-Google Ads REST API v17 client — raw HTTP calls only, no business logic.
+Google Ads REST client for v26 search and the separately versioned mutation API.
 
 Talks to the REST (not gRPC) surface of the Google Ads API:
     POST customers/{customer_id}/googleAds:search   — GAQL queries
@@ -127,7 +127,7 @@ class GoogleAdsClient:
             payload["pageToken"] = page_token
         response = self.http.call(
             "POST",
-            f"customers/{self.customer_id}/googleAds:search",
+            f"https://googleads.googleapis.com/v26/customers/{self.customer_id}/googleAds:search",
             json=payload,
             headers=self._headers(),
         )

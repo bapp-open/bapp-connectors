@@ -1,4 +1,4 @@
-"""Facebook/Meta Ads provider (Marketing API v19.0)."""
+"""Facebook/Meta Ads provider (Marketing API v27.0)."""
 
 from bapp_connectors.core.registry import registry
 from bapp_connectors.providers.ads.facebook.adapter import MetaAdsAdapter

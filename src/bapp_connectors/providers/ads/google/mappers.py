@@ -1,7 +1,7 @@
 """
 Google Ads <-> DTO mappers.
 
-Converts between raw Google Ads REST API (v17) GAQL rows and normalized
+Converts between raw Google Ads REST API GAQL rows and normalized
 framework DTOs. Money is micros (int64 serialized as string): 1 currency
 unit = 1,000,000 micros, always in the account currency.
 """
@@ -115,10 +115,10 @@ def objective_from_channel_type(channel_type: str) -> AdObjective:
 
 
 def parse_google_date(value: str) -> datetime | None:
-    """Parse a Google Ads "YYYY-MM-DD" date string into a datetime."""
+    """Parse Google Ads dates and account-local date-times."""
     if not value:
         return None
-    return datetime.strptime(value, "%Y-%m-%d")
+    return datetime.fromisoformat(value)
 
 
 def format_google_date(value: datetime) -> str:

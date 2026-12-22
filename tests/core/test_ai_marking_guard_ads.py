@@ -121,7 +121,7 @@ UNMARKED_ON_PURPOSE: dict[tuple[str, str], str] = {
     ("tiktok", "upload_video"): "multipart upload / TikTok fetches an agent URL",
 }
 
-NOT_MARKED: dict[str, str] = {}
+NOT_MARKED: dict[str, str] = {"chatgpt": "Account and campaign reports are only exposed through the typed port."}
 
 
 def test_every_ads_provider_is_reviewed_or_not_marked():
@@ -339,7 +339,7 @@ def test_google_run_report_allows_a_select_on_one_allowed_resource(query):
     client, http = _google_client()
     client.run_report(query)
     call = http.call.call_args
-    assert call.args[:2] == ("POST", "customers/1234567890/googleAds:search")
+    assert call.args[:2] == ("POST", "https://googleads.googleapis.com/v26/customers/1234567890/googleAds:search")
 
 
 @pytest.mark.parametrize(

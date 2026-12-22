@@ -83,6 +83,7 @@ AD_ROW = {
 }
 
 INSIGHTS_ROW = {
+    "account_id": ACCOUNT_ID,
     "campaign_id": "camp_1",
     "impressions": "1000",
     "clicks": "50",
@@ -323,7 +324,9 @@ class TestInsightsMapping:
             AdInsightsLevel.AD_GROUP, entity_id="set_1", since=datetime(2026, 6, 1), until=datetime(2026, 6, 30)
         )
         call = fake_http.last_call()
-        assert call.path == "set_1/insights"
+        assert call.path == f"act_{ACCOUNT_ID}/insights"
+        assert "adset_id" in call.kwargs["params"]["fields"]
+        assert '"field": "adset.id"' in call.kwargs["params"]["filtering"]
         assert call.kwargs["params"]["level"] == "adset"
         assert call.kwargs["params"]["time_range"] == '{"since": "2026-06-01", "until": "2026-06-30"}'
 
@@ -531,7 +534,6 @@ OAUTH_SCOPES = ["ads_management", "ads_read", "business_management"]
 
 
 class TestMetaAdsOAuth:
-
     def make_oauth_adapter(self, fake: FakeHttpClient | None = None) -> MetaAdsAdapter:
         return MetaAdsAdapter(
             credentials={"app_id": "app_123", "app_secret": "app_secret_456", "ad_account_id": ACCOUNT_ID},
@@ -567,7 +569,7 @@ class TestMetaAdsOAuth:
 
     def test_get_authorize_url(self):
         url = self.make_oauth_adapter().get_authorize_url("https://example.com/cb", state="xyz789")
-        assert url.startswith("https://www.facebook.com/v19.0/dialog/oauth?")
+        assert url.startswith("https://www.facebook.com/v27.0/dialog/oauth?")
         query = parse_qs(urlparse(url).query)
         assert query["client_id"] == ["app_123"]
         assert query["redirect_uri"] == ["https://example.com/cb"]

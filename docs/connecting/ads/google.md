@@ -1,7 +1,6 @@
 # Connecting Google Ads
 
-Creates and manages campaigns, ad groups, and ads, and reads performance, via
-the **Google Ads REST API v17** (GAQL).
+Reads campaigns and performance through [Google Ads REST v26 search](https://developers.google.com/google-ads/api/rest/common/search). The legacy v17 mutation routes remain outside this reporting integration. Do not rely on them for campaign management.
 
 | | |
 |---|---|

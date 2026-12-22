@@ -62,7 +62,7 @@ def _campaign_row(campaign_id: str, name: str, status: str = "ENABLED", channel:
             "name": name,
             "status": status,
             "advertisingChannelType": channel,
-            "startDate": "2026-01-01",
+            "startDateTime": "2026-01-01 00:00:00",
             "endDate": "2026-12-31",
         },
         "campaignBudget": {"amountMicros": "25000000"},
@@ -128,7 +128,7 @@ METRICS = {
     "averageCpm": "12500",
     "conversions": 3.0,
     "conversionsValue": 150.0,
-    "videoViews": "10",
+    "videoTrueviewViews": "10",
 }
 
 
@@ -319,7 +319,8 @@ class TestGoogleAdsClient:
         assert headers["Authorization"] == "Bearer access-token"
         assert headers["developer-token"] == "dev-token"
         assert headers["login-customer-id"] == "9876543210"
-        assert call.path == f"customers/{CUSTOMER_ID}/googleAds:search"
+        assert call.path == f"https://googleads.googleapis.com/v26/customers/{CUSTOMER_ID}/googleAds:search"
+        assert "campaign.start_date_time" in call.kwargs["json"]["query"]
 
     def test_login_customer_id_header_omitted_when_unset(self, fake_http):
         credentials = {k: v for k, v in CREDENTIALS.items() if k != "login_customer_id"}

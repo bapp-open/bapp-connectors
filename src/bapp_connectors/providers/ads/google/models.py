@@ -1,5 +1,5 @@
 """
-Pydantic models for raw Google Ads REST API (v17) payloads.
+Pydantic models for raw Google Ads REST API payloads.
 
 These model GAQL search result rows as returned by ``googleAds:search`` —
 they are NOT normalized DTOs. Field names match the REST camelCase wire
@@ -8,7 +8,7 @@ format; int64 values arrive as JSON strings.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class GoogleAdsCustomer(BaseModel):
@@ -32,8 +32,8 @@ class GoogleAdsCampaign(BaseModel):
     name: str = ""
     status: str = ""
     advertisingChannelType: str = ""
-    startDate: str = ""
-    endDate: str = ""
+    startDate: str = Field("", validation_alias=AliasChoices("startDateTime", "startDate"))
+    endDate: str = Field("", validation_alias=AliasChoices("endDateTime", "endDate"))
 
 
 class GoogleAdsCampaignBudget(BaseModel):
@@ -92,7 +92,7 @@ class GoogleAdsMetrics(BaseModel):
     averageCpm: str | int | float | None = None
     conversions: float | str | None = None
     conversionsValue: float | str | None = None
-    videoViews: str | int | None = None
+    videoViews: str | int | None = Field(None, validation_alias=AliasChoices("videoTrueviewViews", "videoViews"))
 
 
 class GoogleAdsCampaignRow(BaseModel):

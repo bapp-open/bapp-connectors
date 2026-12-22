@@ -1,7 +1,7 @@
 """
 Google Ads provider manifest — declares capabilities, auth, rate limits.
 
-Uses the Google Ads REST API v17 (https://developers.google.com/google-ads/api/rest/overview).
+Reports use Google Ads REST API v26 (https://developers.google.com/google-ads/api/rest/overview).
 """
 
 from bapp_connectors.core.capabilities import CreativeUploadCapability, OAuthCapability
@@ -25,7 +25,7 @@ manifest = ProviderManifest(
     name="google",
     family=ProviderFamily.ADS,
     display_name="Google Ads",
-    description="Google Ads REST API v17 integration for campaigns, ad groups, responsive search ads, and performance reporting.",
+    description="Google Ads v26 campaign and performance reporting. Legacy mutation endpoints are unchanged.",
     base_url="https://googleads.googleapis.com/v17/",
     auth=AuthConfig(
         strategy=AuthStrategy.CUSTOM,

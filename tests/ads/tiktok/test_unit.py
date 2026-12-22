@@ -153,6 +153,7 @@ def fake_http() -> FakeHttpClient:
     )
     fake.add("POST", "file/video/ad/upload/", envelope([{"video_id": "v456"}]))
 
+    fake.add("GET", "advertiser/info/", envelope({"list": [{"advertiser_id": "adv1", "currency": "RON"}]}))
     fake.add("GET", "report/integrated/get/", list_envelope([REPORT_ROW]))
     return fake
 
@@ -383,10 +384,12 @@ class TestInsightsMapping:
         rows = adapter.get_insights(AdInsightsLevel.CAMPAIGN, entity_id="cmp1")
         assert len(rows) == 1
         params = fake_http.last_call().kwargs["params"]
+        assert rows[0].currency == "RON"
+        assert params["report_type"] == "BASIC"
         assert params["data_level"] == "AUCTION_CAMPAIGN"
         assert json.loads(params["dimensions"]) == ["campaign_id", "stat_time_day"]
         assert json.loads(params["filtering"]) == [
-            {"field_name": "campaign_ids", "filter_type": "IN", "filter_value": ["cmp1"]}
+            {"field_name": "campaign_ids", "filter_type": "IN", "filter_value": json.dumps(["cmp1"])}
         ]
         assert params["start_date"] < params["end_date"]
 

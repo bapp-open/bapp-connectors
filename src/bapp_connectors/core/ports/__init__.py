@@ -1,7 +1,7 @@
 """Port interfaces (contracts) for each provider family."""
 
 from .accounting import AccountingPort
-from .ads import AdsPort
+from .ads import AdsPort, AdsReportingPort
 from .appstore import AppStorePort
 from .base import BasePort
 from .courier import CourierPort
@@ -23,6 +23,7 @@ from .storage import FileInfo, StoragePort
 __all__ = [
     "AccountingPort",
     "AdsPort",
+    "AdsReportingPort",
     "AppStorePort",
     "BasePort",
     "CourierPort",

@@ -445,7 +445,9 @@ def insights_from_tiktok(row: dict, level: AdInsightsLevel) -> AdInsights:
     dimensions = row.get("dimensions", {}) or {}
     metrics = row.get("metrics", {}) or {}
 
-    stat_day = _parse_datetime(dimensions.get("stat_time_day"))
+    day = dimensions.get("stat_time_day")
+    # Daily reports may omit the midnight component.
+    stat_day = _parse_datetime(f"{day} 00:00:00" if day and len(str(day)) == 10 else day)
     extra = {key: value for key, value in metrics.items() if key not in _MAPPED_METRICS}
 
     return AdInsights(

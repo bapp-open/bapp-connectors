@@ -1,7 +1,7 @@
 """
 Facebook/Meta Ads provider manifest — declares capabilities, auth, rate limits.
 
-Uses the Meta Marketing API v19.0 (https://developers.facebook.com/docs/marketing-apis/).
+Uses the Meta Marketing API v27.0 (https://developers.facebook.com/docs/marketing-apis/).
 """
 
 from bapp_connectors.core.capabilities import CreativeUploadCapability, OAuthCapability
@@ -26,7 +26,7 @@ manifest = ProviderManifest(
     family=ProviderFamily.ADS,
     display_name="Facebook Ads",
     description="Meta Marketing API integration for managing campaigns, ad sets, ads, and performance insights.",
-    base_url="https://graph.facebook.com/v19.0/",
+    base_url="https://graph.facebook.com/v27.0/",
     auth=AuthConfig(
         strategy=AuthStrategy.BEARER,
         required_fields=[

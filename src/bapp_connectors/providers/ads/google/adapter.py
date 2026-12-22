@@ -1,7 +1,7 @@
 """
 Google Ads advertising adapter — implements AdsPort.
 
-Uses the Google Ads REST API v17 (not the gRPC surface): reads are GAQL
+Uses the Google Ads REST API (not the gRPC surface): reads are GAQL
 queries via ``googleAds:search``, writes are per-resource ``:mutate``
 endpoints (campaignBudgets, campaigns, adGroups, adGroupAds, assets).
 
@@ -64,7 +64,7 @@ _GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 CAMPAIGN_QUERY = (
     "SELECT campaign.id, campaign.name, campaign.status, campaign.advertising_channel_type, "
-    "campaign.start_date, campaign.end_date, campaign_budget.amount_micros, customer.currency_code "
+    "campaign.start_date_time, campaign.end_date_time, campaign_budget.amount_micros, customer.currency_code "
     "FROM campaign"
 )
 
@@ -82,7 +82,7 @@ CONNECTION_TEST_QUERY = "SELECT customer.id, customer.descriptive_name, customer
 
 INSIGHTS_METRICS = (
     "metrics.impressions, metrics.clicks, metrics.cost_micros, metrics.ctr, metrics.average_cpc, "
-    "metrics.average_cpm, metrics.conversions, metrics.conversions_value, metrics.video_views"
+    "metrics.average_cpm, metrics.conversions, metrics.conversions_value, metrics.video_trueview_views"
 )
 
 INSIGHTS_RESOURCES = {
@@ -110,7 +110,7 @@ def _numeric_id(entity: str, value: str) -> str:
 
 class GoogleAdsAdapter(AdsPort, CreativeUploadCapability, OAuthCapability):
     """
-    Google Ads REST API v17 adapter.
+    Google Ads REST API adapter.
 
     Implements AdsPort: campaign / ad group / ad CRUD plus the universal
     insights interface. Google particularities:

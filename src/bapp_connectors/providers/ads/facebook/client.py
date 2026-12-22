@@ -1,7 +1,7 @@
 """
 Meta Marketing API client — raw HTTP calls only, no business logic.
 
-All paths are relative to https://graph.facebook.com/v19.0/. Account-scoped
+All paths are relative to https://graph.facebook.com/v27.0/. Account-scoped
 edges live under act_{ad_account_id}/. Auth (Bearer token) is applied by the
 underlying ResilientHttpClient.
 """

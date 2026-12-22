@@ -1,5 +1,5 @@
 """
-Facebook/Meta Ads adapter — implements AdsPort against the Marketing API v19.0.
+Facebook/Meta Ads adapter — implements AdsPort against the Marketing API v27.0.
 
 Normalization: a Meta "ad set" is the framework's AdGroup. Budgets and bid
 amounts cross the boundary as Decimals in currency units and are converted
@@ -29,7 +29,7 @@ from bapp_connectors.core.dto.ads import (
     AdMediaType,
     UploadedAdMedia,
 )
-from bapp_connectors.core.errors import ConfigurationError, ValidationError
+from bapp_connectors.core.errors import ConfigurationError, ProviderError, ValidationError
 from bapp_connectors.core.http import BearerAuth, ResilientHttpClient
 from bapp_connectors.core.ports import AdsPort
 from bapp_connectors.providers.ads.facebook.client import MetaAdsClient
@@ -53,7 +53,7 @@ INSIGHTS_LEVEL_TO_META: dict[AdInsightsLevel, str] = {
     AdInsightsLevel.AD: "ad",
 }
 
-_FB_OAUTH_DIALOG_URL = "https://www.facebook.com/v19.0/dialog/oauth"
+_FB_OAUTH_DIALOG_URL = "https://www.facebook.com/v27.0/dialog/oauth"
 
 
 class MetaAdsAdapter(AdsPort, CreativeUploadCapability, OAuthCapability):
@@ -368,8 +368,7 @@ class MetaAdsAdapter(AdsPort, CreativeUploadCapability, OAuthCapability):
         page_id = self.config.get("page_id")
         if not page_id:
             raise ConfigurationError(
-                "Meta creative creation requires the page_id setting "
-                "(the Facebook Page the creative publishes as)."
+                "Meta creative creation requires the page_id setting (the Facebook Page the creative publishes as)."
             )
         payload = creative_to_meta_payload(creative, media, str(page_id))
         created = self.client.create_creative_object(payload)
@@ -384,11 +383,17 @@ class MetaAdsAdapter(AdsPort, CreativeUploadCapability, OAuthCapability):
         since: datetime | None = None,
         until: datetime | None = None,
     ) -> list[AdInsights]:
-        object_id = entity_id or f"act_{self.ad_account_id}"
+        level = AdInsightsLevel(level)
+        scope = INSIGHTS_LEVEL_TO_META[level]
+        object_id = f"act_{self.ad_account_id}"
         params: dict = {
-            "level": INSIGHTS_LEVEL_TO_META[level],
-            "fields": self.INSIGHTS_FIELDS,
+            "level": scope,
+            "fields": f"{scope}_id,{self.INSIGHTS_FIELDS}",
         }
+        if level != AdInsightsLevel.ACCOUNT:
+            params["fields"] += ",account_id"
+            if entity_id:
+                params["filtering"] = json.dumps([{"field": f"{scope}.id", "operator": "EQUAL", "value": entity_id}])
         if since or until:
             time_range = {}
             if since:
@@ -397,5 +402,20 @@ class MetaAdsAdapter(AdsPort, CreativeUploadCapability, OAuthCapability):
                 time_range["until"] = until.strftime("%Y-%m-%d")
             params["time_range"] = json.dumps(time_range)
 
-        response = self.client.get_insights(object_id, params)
-        return [insights_from_meta(row, level) for row in response.get("data", [])]
+        rows = []
+        seen = set()
+        while True:
+            response = self.client.get_insights(object_id, dict(params))
+            for row in response["data"]:
+                if str(row.get("account_id", "")) != self.ad_account_id:
+                    raise ProviderError("Unexpected account in Facebook Ads insights.")
+                rows.append(insights_from_meta(row, level))
+            paging = response.get("paging") or {}
+            if not paging.get("next"):
+                return rows
+            # Reuse the connection and cursor only. The paging URL can contain a token.
+            after = paging.get("cursors", {}).get("after")
+            if not after or after in seen or len(seen) >= 100:
+                raise ProviderError("Incomplete Facebook Ads insights.")
+            seen.add(after)
+            params["after"] = after

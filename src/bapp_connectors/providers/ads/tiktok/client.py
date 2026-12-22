@@ -57,6 +57,23 @@ class TikTokAdsClient:
 
     # ── Internals ──
 
+    def _account_currency(self) -> str:
+        """Fetch the currency of this connection's advertiser only."""
+        response = self.http.call(
+            "GET",
+            "advertiser/info/",
+            headers=self._headers(),
+            params={
+                "advertiser_ids": json.dumps([self.advertiser_id]),
+                "fields": json.dumps(["advertiser_id", "currency"]),
+            },
+        )
+        accounts = check_response(response).get("list", [])
+        for account in accounts:
+            if str(account.get("advertiser_id")) == self.advertiser_id:
+                return str(account.get("currency") or "").upper()
+        return ""
+
     def _headers(self) -> dict:
         return {"Access-Token": self.access_token}
 

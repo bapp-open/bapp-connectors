@@ -43,7 +43,7 @@ A ports-and-adapters integration framework for connecting to external services: 
 | **DevOps** | GitLab | 1 |
 | **Monitoring** | Sentry | 1 |
 | **Accounting** | SAGA Web | 1 |
-| **Ads** | Facebook Ads, Google Ads, LinkedIn Ads, Microsoft Ads, Pinterest Ads, TikTok Ads | 6 |
+| **Ads** | ChatGPT Ads, Facebook Ads, Google Ads, LinkedIn Ads, Microsoft Ads, Pinterest Ads, TikTok Ads | 7 |
 | **Email** | Gmail, Mailchimp Transactional, Amazon SES, SMTP Email | 4 |
 | **Social** | Facebook Page, Instagram, LinkedIn Page, Meta (Facebook + Instagram), Pinterest, Threads, TikTok, YouTube Shorts | 8 |
 | | **Total** | **78** |
@@ -259,7 +259,7 @@ packages/connectors/
 │       ├── devops/        # GitLab
 │       ├── monitoring/    # Sentry
 │       ├── accounting/    # SAGA Web
-│       ├── ads/           # Facebook Ads, Google Ads, LinkedIn Ads, Microsoft Ads, Pinterest Ads, TikTok Ads
+│       ├── ads/           # ChatGPT Ads, Facebook Ads, Google Ads, LinkedIn Ads, Microsoft Ads, Pinterest Ads, TikTok Ads
 │       ├── email/         # Gmail, Mailchimp Transactional, Amazon SES, SMTP Email
 │       └── social/        # Facebook Page, Instagram, LinkedIn Page, Meta (Facebook + Instagram), Pinterest, Threads, TikTok, YouTube Shorts
 <!-- STRUCTURE:END -->
@@ -275,3 +275,21 @@ packages/connectors/
 ├── tests/                  # Core framework tests
 └── docs/                   # Documentation
 ```
+
+### ChatGPT Ads
+
+The `ads/chatgpt` provider implements `AdsReportingPort` for read-only access. Create one connection per ad account using its OpenAI Ads API key in the sensitive `token` field. Keep the token out of logs. No additional dependencies are required.
+
+```python
+import os
+import bapp_connectors.providers.ads.chatgpt
+from bapp_connectors.core.dto.ads import AdInsightsLevel
+from bapp_connectors.core.registry import registry
+
+adapter = registry.create_adapter("ads", "chatgpt", {"token": os.environ["OPENAI_ADS_API_KEY"]})
+page = adapter.list_campaigns()
+if page.items:
+    report = adapter.get_insights(AdInsightsLevel.CAMPAIGN, entity_id=page.items[0].id)
+```
+
+Use `list_campaigns(cursor=page.cursor)` when `page.has_more` is true. Reports support accounts and campaigns, with optional inclusive dates in the account's timezone. Monetary values use the account currency. Unavailable metrics remain `None`. See [OpenAI Ads reporting](https://developers.openai.com/ads/reporting).

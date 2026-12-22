@@ -1,7 +1,7 @@
 # Connecting Facebook Ads
 
 Creates and manages campaigns, ad sets, and ads, and reads performance, via the
-**Meta Marketing API v19.0**.
+**Meta Marketing API v27.0**.
 
 | | |
 |---|---|

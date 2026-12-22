@@ -104,3 +104,7 @@ ads.create_ad(Ad(ad_group_id=group.id, name="Promo", creative=creative))
   (`identity_id`/`identity_type`) pass through `ad.extra`.
 - Insights default to the **last 7 days** when no period is given, one row per
   day per entity.
+
+## Campaign reporting
+
+Grant read access to advertiser information and integrated reports. The adapter reads the currency from the configured advertiser, restricts campaign reports to its ID and combines daily pages over inclusive windows of up to 30 days. A report without a verified currency cannot be used to calculate advertising spend in BAPP.

@@ -27,15 +27,8 @@ if TYPE_CHECKING:
     from bapp_connectors.core.dto.base import PaginatedResult
 
 
-class AdsPort(BasePort):
-    """
-    Common contract for all advertising connectors.
-
-    Naming is normalized: an *ad group* is Meta's "ad set", TikTok's "adgroup",
-    and Google's "ad group". Status changes (pause/resume/delete) go through
-    the ``set_*_status`` methods — platforms that cannot hard-delete map
-    ``AdEntityStatus.DELETED`` to their closest equivalent (e.g. REMOVED).
-    """
+class AdsReportingPort(BasePort):
+    """Read campaign metadata and performance without requiring ad management capabilities."""
 
     # ── Campaigns ──
 
@@ -48,6 +41,37 @@ class AdsPort(BasePort):
     def get_campaign(self, campaign_id: str) -> AdCampaign:
         """Fetch a single campaign."""
         ...
+
+    # ── Universal insights ──
+
+    @abstractmethod
+    def get_insights(
+        self,
+        level: AdInsightsLevel,
+        entity_id: str | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+    ) -> list[AdInsights]:
+        """Fetch universal performance metrics.
+
+        Args:
+            level: Aggregation level (account, campaign, ad_group, ad).
+            entity_id: Restrict to one entity at that level; ``None`` returns
+                insights for all entities at the level (account level ignores it).
+            since/until: Reporting period; provider default applies when omitted.
+        """
+        ...
+
+
+class AdsPort(AdsReportingPort):
+    """
+    Common contract for advertising connectors with campaign management.
+
+    Naming is normalized: an *ad group* is Meta's "ad set", TikTok's "adgroup",
+    and Google's "ad group". Status changes (pause/resume/delete) go through
+    the ``set_*_status`` methods — platforms that cannot hard-delete map
+    ``AdEntityStatus.DELETED`` to their closest equivalent (e.g. REMOVED).
+    """
 
     @abstractmethod
     def create_campaign(self, campaign: AdCampaign) -> AdCampaign:
@@ -67,9 +91,7 @@ class AdsPort(BasePort):
     # ── Ad groups ──
 
     @abstractmethod
-    def list_ad_groups(
-        self, campaign_id: str | None = None, cursor: str | None = None
-    ) -> PaginatedResult[AdGroup]:
+    def list_ad_groups(self, campaign_id: str | None = None, cursor: str | None = None) -> PaginatedResult[AdGroup]:
         """List ad groups, optionally filtered to one campaign."""
         ...
 
@@ -96,9 +118,7 @@ class AdsPort(BasePort):
     # ── Ads ──
 
     @abstractmethod
-    def list_ads(
-        self, ad_group_id: str | None = None, cursor: str | None = None
-    ) -> PaginatedResult[Ad]:
+    def list_ads(self, ad_group_id: str | None = None, cursor: str | None = None) -> PaginatedResult[Ad]:
         """List ads, optionally filtered to one ad group."""
         ...
 
@@ -120,24 +140,4 @@ class AdsPort(BasePort):
     @abstractmethod
     def set_ad_status(self, ad_id: str, status: AdEntityStatus) -> Ad:
         """Pause, resume, or delete an ad."""
-        ...
-
-    # ── Universal insights ──
-
-    @abstractmethod
-    def get_insights(
-        self,
-        level: AdInsightsLevel,
-        entity_id: str | None = None,
-        since: datetime | None = None,
-        until: datetime | None = None,
-    ) -> list[AdInsights]:
-        """Fetch universal performance metrics.
-
-        Args:
-            level: Aggregation level (account, campaign, ad_group, ad).
-            entity_id: Restrict to one entity at that level; ``None`` returns
-                insights for all entities at the level (account level ignores it).
-            since/until: Reporting period; provider default applies when omitted.
-        """
         ...

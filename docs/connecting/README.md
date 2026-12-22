@@ -11,6 +11,7 @@ Step-by-step connection guides, by provider family:
 | social | Threads | [social/threads.md](social/threads.md) |
 | social | LinkedIn Page | [social/linkedin.md](social/linkedin.md) |
 | social | Pinterest | [social/pinterest.md](social/pinterest.md) |
+| ads | ChatGPT Ads (reporting) | [ads/chatgpt.md](ads/chatgpt.md) |
 | ads | Facebook Ads | [ads/facebook.md](ads/facebook.md) |
 | ads | TikTok Ads | [ads/tiktok.md](ads/tiktok.md) |
 | ads | Google Ads | [ads/google.md](ads/google.md) |
@@ -60,7 +61,7 @@ Rules of the interface:
 
 ## The ads model
 
-The three ads platforms are normalized onto one hierarchy:
+Ad management connectors share one hierarchy. ChatGPT Ads exposes only the reporting interface.
 
 ```
 AdCampaign  →  AdGroup  →  Ad
