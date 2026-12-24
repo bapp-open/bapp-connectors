@@ -2,8 +2,8 @@
 
 WhatsApp Business Cloud API integration for sending messages, media, templates, and interactive content.
 
-- **API version:** v21.0 (Meta Graph API)
-- **Base URL:** `https://graph.facebook.com/v21.0/`
+- **API version:** v26.0 (Meta Graph API)
+- **Base URL:** `https://graph.facebook.com/v26.0/`
 - **Auth:** Bearer token
 - **Webhooks:** Supported (HMAC-SHA256 signature via `X-Hub-Signature-256`)
 - **Rate limit:** 80 req/s, burst 100
@@ -20,7 +20,7 @@ WhatsApp Business Cloud API integration for sending messages, media, templates, 
 
 | Field | Label | Type | Default | Description |
 |-------|-------|------|---------|-------------|
-| `api_version` | API Version | str | `v21.0` | Meta Graph API version (e.g., `v21.0`). |
+| `api_version` | API Version | str | `v26.0` | Meta Graph API version (e.g., `v26.0`). |
 
 ## Capabilities
 

@@ -26,7 +26,7 @@ manifest = ProviderManifest(
     family=ProviderFamily.MESSAGING,
     display_name="Facebook Messenger",
     description="Facebook Messenger integration via Meta's Send API for messages, media, templates, and webhooks.",
-    base_url="https://graph.facebook.com/v21.0/",
+    base_url="https://graph.facebook.com/v26.0/",
     auth=AuthConfig(
         strategy=AuthStrategy.BEARER,
         required_fields=[
@@ -70,7 +70,7 @@ manifest = ProviderManifest(
                 name="api_version",
                 label="API Version",
                 field_type=FieldType.STR,
-                default="v21.0",
+                default="v26.0",
                 help_text="Meta Graph API version.",
             ),
         ],

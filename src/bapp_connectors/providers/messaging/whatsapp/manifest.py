@@ -26,7 +26,7 @@ manifest = ProviderManifest(
     family=ProviderFamily.MESSAGING,
     display_name="WhatsApp",
     description="WhatsApp Business Cloud API integration for sending messages, media, templates, and interactive content.",
-    base_url="https://graph.facebook.com/v21.0/",
+    base_url="https://graph.facebook.com/v26.0/",
     auth=AuthConfig(
         strategy=AuthStrategy.BEARER,
         required_fields=[
@@ -78,8 +78,8 @@ manifest = ProviderManifest(
                 name="api_version",
                 label="API Version",
                 field_type=FieldType.STR,
-                default="v21.0",
-                help_text="Meta Graph API version (e.g., v21.0).",
+                default="v26.0",
+                help_text="Meta Graph API version (e.g., v26.0).",
             ),
         ],
     ),

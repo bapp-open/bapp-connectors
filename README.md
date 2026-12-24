@@ -46,7 +46,7 @@ A ports-and-adapters integration framework for connecting to external services: 
 | **Ads** | ChatGPT Ads, Facebook Ads, Google Ads, LinkedIn Ads, Microsoft Ads, Pinterest Ads, TikTok Ads | 7 |
 | **Email** | Gmail, Mailchimp Transactional, Amazon SES, SMTP Email | 4 |
 | **Social** | Facebook Page, Instagram, LinkedIn Page, Meta (Facebook + Instagram), Pinterest, Threads, TikTok, YouTube Shorts | 8 |
-| | **Total** | **78** |
+| | **Total** | **79** |
 <!-- PROVIDERS:END -->
 
 ## Quick Start

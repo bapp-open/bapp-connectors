@@ -57,7 +57,7 @@ class InstagramMessagingAdapter(MessagingPort, RichMessagingCapability, WebhookC
         self._app_secret = credentials.get("app_secret", "")
         self._webhook_verify_token = credentials.get("webhook_verify_token", "")
 
-        api_version = config.get("api_version", "v21.0")
+        api_version = config.get("api_version", "v26.0")
         base_url = f"https://graph.facebook.com/{api_version}/"
 
         if http_client is None:
