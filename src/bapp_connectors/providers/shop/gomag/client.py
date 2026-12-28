@@ -18,7 +18,8 @@ if TYPE_CHECKING:
 # product/read filters an agent may send.
 AI_PRODUCT_FILTERS = ("id", "sku", "category", "brand", "updated", "enabled", "visible")
 # order/read filters an agent may send.
-AI_ORDER_FILTERS = ("id", "number", "status", "startDate", "endDate", "updated", "email", "phone")
+# `status` is not here: Gomag ignores it and answers with every order; `statusIds` ("33" or "33,47") filters.
+AI_ORDER_FILTERS = ("id", "number", "statusIds", "startDate", "endDate", "updated", "email", "phone")
 
 
 class GomagApiClient:

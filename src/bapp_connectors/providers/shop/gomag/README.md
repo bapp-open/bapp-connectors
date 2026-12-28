@@ -28,6 +28,18 @@ Gomag e-commerce platform integration for orders, products, and inventory manage
 | Get categories | Yes (client only) |
 | Get order statuses | Yes (client only) |
 
+## Settings
+
+| Field | Purpose |
+|-------|---------|
+| `order_status_ids` | Numeric status ids (`33` or `33,47`): `get_orders` returns only those, read whole, ignoring `since`. Empty = every order. |
+
+## Orders
+
+`price` includes VAT, `priceNoVat` does not. `unit_price` is the net one and `extra["subtotal"]` the gross line total.
+`total = sum(price * quantity) + delivery.total - sum(discounts.value)`. `order_id` is the customer-facing number,
+`external_id` the internal id; writes (`update_order_status`, `set_order_status_raw`) take the customer-facing number.
+
 ## API Endpoints
 
 | Method | Endpoint | Purpose |

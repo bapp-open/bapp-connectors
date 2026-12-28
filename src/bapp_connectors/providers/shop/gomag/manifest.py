@@ -18,10 +18,12 @@ from bapp_connectors.core.manifest import (
     ProviderManifest,
     RateLimitConfig,
     RetryConfig,
+    SettingsConfig,
+    SettingsField,
     WebhookConfig,
 )
 from bapp_connectors.core.ports import ShopPort
-from bapp_connectors.core.types import AuthStrategy, BackoffStrategy, ProviderFamily
+from bapp_connectors.core.types import AuthStrategy, BackoffStrategy, FieldType, ProviderFamily
 
 manifest = ProviderManifest(
     name="gomag",
@@ -34,8 +36,16 @@ manifest = ProviderManifest(
         strategy=AuthStrategy.CUSTOM,
         required_fields=[
             CredentialField(name="token", label="API Key", sensitive=True),
-            CredentialField(name="shop_site", label="Shop Domain", sensitive=False, help_text="e.g. myshop.gomag.ro"),
+            CredentialField(name="shop_site", label="Shop Domain", sensitive=False, help_text="e.g. myshop.gomag.ro",
+                            role="endpoint"),
         ],
+    ),
+    settings=SettingsConfig(
+        fields=[
+            SettingsField(name="order_status_ids", label="Statusuri Gomag din care se preiau comenzile", field_type=FieldType.STR,
+                          default="", required=False,
+                          help_text="ID-urile statusurilor, separate prin virgulă (ex. 33). Gol = toate comenzile."),
+        ]
     ),
     capabilities=[
         ShopPort,

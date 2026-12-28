@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import contextlib
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from bapp_connectors.core.dto import (
     Address,
@@ -46,6 +47,9 @@ if TYPE_CHECKING:
     from bapp_connectors.core.status_mapping import StatusMapper
 
 DEFAULT_LANG = "ro"
+
+#: Gomag reads and writes times on Romania's clock, without an offset.
+GOMAG_TZ = ZoneInfo("Europe/Bucharest")
 
 # ── Status mappings (defaults — tenants can override via connection config) ──
 
@@ -83,158 +87,183 @@ GOMAG_PAYMENT_METHOD_MAP: dict[str, PaymentType] = {
     "Card online": PaymentType.ONLINE_CARD,
 }
 
+#: Merchants rename the methods ("Ordin de Plata (factura proforma sau plata cu cardul online)"),
+#: so they are told apart by what the name contains. Order matters: the example above also says "card".
+_PAYMENT_HINTS: tuple[tuple[str, PaymentType], ...] = (
+    ("ramburs", PaymentType.CASH_ON_DELIVERY),
+    ("ordin de plata", PaymentType.BANK_TRANSFER),
+    ("card", PaymentType.ONLINE_CARD),
+)
+
+#: Gomag gives the country by its English name; the DTO wants the ISO code. Others pass through as they came.
+_COUNTRY_CODES: dict[str, str] = {
+    "romania": "RO", "austria": "AT", "belgium": "BE", "bulgaria": "BG", "croatia": "HR", "cyprus": "CY",
+    "czech republic": "CZ", "denmark": "DK", "estonia": "EE", "finland": "FI", "france": "FR", "germany": "DE",
+    "greece": "GR", "hungary": "HU", "ireland": "IE", "italy": "IT", "latvia": "LV", "lithuania": "LT",
+    "luxembourg": "LU", "malta": "MT", "moldova": "MD", "netherlands": "NL", "poland": "PL", "portugal": "PT",
+    "slovakia": "SK", "slovenia": "SI", "spain": "ES", "sweden": "SE", "united kingdom": "GB",
+}
+
+
+def _text(value) -> str:
+    return str(value or "").strip()
+
+
+def _decimal(value) -> Decimal:
+    return Decimal(str(value or 0))
+
 
 # ── Address / Contact mappers ──
 
 
-def _map_billing_address(data: dict) -> Address | None:
-    street_parts = [data.get("payment_address_1", ""), data.get("payment_address_2", "")]
-    street = ", ".join(p.strip() for p in street_parts if p.strip())
-    if not street and not data.get("payment_city"):
+def _map_address(section: dict) -> Address | None:
+    street, city = _text(section.get("address")), _text(section.get("city"))
+    if not street and not city:
         return None
+    country = _text(section.get("country"))
     return Address(
         street=street,
-        city=data.get("payment_city", "").strip(),
-        region=data.get("payment_zone", "").strip(),
-        postal_code=data.get("payment_postcode", "").strip(),
-        country=data.get("payment_country", "").upper().strip(),
+        city=city,
+        region=_text(section.get("region")),
+        postal_code=_text(section.get("zipcode")),
+        country=_COUNTRY_CODES.get(country.lower(), country),
     )
 
 
-def _map_shipping_address(data: dict) -> Address | None:
-    street_parts = [data.get("shipping_address_1", ""), data.get("shipping_address_2", "")]
-    street = ", ".join(p.strip() for p in street_parts if p.strip())
-    if not street and not data.get("shipping_city"):
-        return None
-    return Address(
-        street=street,
-        city=data.get("shipping_city", "").strip(),
-        region=data.get("shipping_zone", "").strip(),
-        postal_code=data.get("shipping_postcode", "").strip(),
-        country=data.get("shipping_country", "").upper().strip(),
-    )
-
-
-def _map_billing_contact(data: dict) -> Contact | None:
-    billing = data.get("billing", {})
-    first = data.get("payment_firstname") or billing.get("firstname", data.get("firstname", ""))
-    last = data.get("payment_lastname") or billing.get("lastname", data.get("lastname", ""))
-    name = f"{first} {last}".strip()
-    if not name:
-        return None
-    company = billing.get("company", {})
-    company_name = company.get("name", "") if isinstance(company, dict) else data.get("payment_company", data.get("company", ""))
-    return Contact(
-        name=name,
-        company_name=str(company_name).strip(),
-        vat_id=company.get("code", "").strip() if isinstance(company, dict) else "",
-        email=(billing.get("email") or data.get("email", "")).lower().strip(),
-        phone=(billing.get("phone") or data.get("telephone", "")).strip(),
-        address=_map_billing_address(data),
-    )
-
-
-def _map_shipping_contact(data: dict) -> Contact | None:
-    shipping = data.get("shipping", {})
-    first = data.get("shipping_firstname") or shipping.get("firstname", "")
-    last = data.get("shipping_lastname") or shipping.get("lastname", "")
-    name = f"{first} {last}".strip()
-    if not name:
+def _map_contact(section: dict) -> Contact | None:
+    """`billing` or `shipping`. Every field may be null; `company` is a dict on billing, a string on shipping."""
+    name = f"{_text(section.get('firstname'))} {_text(section.get('lastname'))}".strip()
+    company = section.get("company")
+    details = company if isinstance(company, dict) else {"name": company}
+    company_name = _text(details.get("name"))
+    if not name and not company_name:
         return None
     return Contact(
-        name=name,
-        company_name=(shipping.get("company") or data.get("shipping_company", "")).strip(),
-        email=(shipping.get("email") or data.get("email", "")).lower().strip(),
-        phone=(shipping.get("phone") or data.get("telephone", "")).strip(),
-        address=_map_shipping_address(data),
+        name=name or company_name,
+        company_name=company_name,
+        vat_id=_text(details.get("code")),
+        email=_text(section.get("email")).lower(),
+        phone=_text(section.get("phone")),
+        address=_map_address(section),
     )
 
 
-def _format_delivery_address(data: dict) -> str:
-    parts = []
-    for key in (
-        "shipping_address_1",
-        "shipping_address_2",
-        "shipping_city",
-        "shipping_zone",
-        "shipping_postcode",
-        "shipping_country",
-    ):
-        if val := data.get(key, ""):
-            parts.append(val.strip())
-    return ", ".join(parts)
+def _format_address(address: Address | None) -> str:
+    if address is None:
+        return ""
+    parts = (address.street, address.city, address.region, address.postal_code, address.country)
+    return ", ".join(part for part in parts if part)
 
 
 # ── Order mappers ──
 
 
-def order_from_gomag(data: dict, *, status_mapper: StatusMapper | None = None) -> Order:
-    """Map a Gomag order response to a normalized Order DTO."""
-    items = []
-    raw_items = data.get("products") or data.get("items") or []
+def _order_time(value) -> datetime | None:
+    try:
+        return datetime.strptime(_text(value), "%Y-%m-%d %H:%M:%S").replace(tzinfo=GOMAG_TZ)
+    except ValueError:
+        return None
+
+
+def _order_status(raw_status: str, status_mapper: StatusMapper | None) -> OrderStatus:
+    """The exact name first, then the default it starts with: merchants decorate them
+    ("Comanda NEW!!!!", "LIVRATA - echipam")."""
+    known = status_mapper.to_framework(raw_status, None) if status_mapper else GOMAG_ORDER_STATUS_MAP.get(raw_status)
+    if known is not None:
+        return known
+    lowered = raw_status.lower()
+    for name in sorted(GOMAG_ORDER_STATUS_MAP, key=len, reverse=True):
+        if lowered.startswith(name.lower()):
+            return GOMAG_ORDER_STATUS_MAP[name]
+    return OrderStatus.PENDING
+
+
+def _payment_type(payment: dict) -> PaymentType:
+    if _text(payment.get("online")) == "1":  # "Netopia Payments" does not say "card"
+        return PaymentType.ONLINE_CARD
+    lowered = _text(payment.get("name")).lower()
+    return next((kind for hint, kind in _PAYMENT_HINTS if hint in lowered), PaymentType.OTHER)
+
+
+def _order_item(line: dict, currency: str) -> OrderItem:
+    """Gomag's `price` includes VAT. As in every shop mapper, `unit_price` is net and
+    `extra["subtotal"]` is the exact gross line total the customer paid."""
+    gross, quantity = _decimal(line.get("price")), _decimal(line.get("quantity") or 1)
+    tax_rate = _decimal(line["vat"]) if line.get("vat") not in (None, "") else None
+    if line.get("priceNoVat") not in (None, ""):
+        net = _decimal(line["priceNoVat"])
+    else:
+        net = (gross / (1 + (tax_rate or 0) / 100)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    product_id = _text(line.get("id"))
+    return OrderItem(
+        item_id=product_id,
+        product_id=product_id,
+        sku=_text(line.get("sku")),
+        name=_text(line.get("name")),
+        quantity=quantity,
+        unit_price=net,
+        currency=currency,
+        tax_rate=tax_rate,
+        extra={
+            **{k: v for k, v in line.items() if k not in ("id", "sku", "name", "quantity")},
+            "subtotal": str(gross * quantity),
+        },
+    )
+
+
+def order_from_gomag(data: dict, *, status_mapper: StatusMapper | None = None, shop_url: str = "") -> Order:
+    """Map a Gomag order to a normalized Order DTO.
+
+    Shape and arithmetic measured on the live API (2026-12-28, 2,699 orders):
+    ``total = sum(price * quantity) + delivery.total - sum(discounts.value)``, all including VAT.
+    """
+    currency = _text(data.get("currency")) or "RON"
+    payment = data.get("payment") or {}
+    delivery = data.get("delivery") or {}
+    raw_items = data.get("items") or []
     if isinstance(raw_items, dict):
         raw_items = list(raw_items.values())
-    for line in raw_items:
-        items.append(
-            OrderItem(
-                item_id=str(line.get("product_id", "")),
-                product_id=str(line.get("product_id", "")),
-                sku=line.get("sku", line.get("model", "")),
-                name=line.get("product_name", line.get("name", "")),
-                quantity=Decimal(str(line.get("quantity", 1))),
-                unit_price=Decimal(str(line.get("price", 0))),
-                currency=data.get("currency_code", "RON"),
-                extra={
-                    k: v
-                    for k, v in line.items()
-                    if k not in ("product_id", "sku", "model", "product_name", "name", "quantity", "price")
-                },
-            )
-        )
 
-    order_date = None
-    date_str = data.get("date_added") or data.get("date")
-    if date_str:
-        try:
-            order_date = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
-        except (ValueError, AttributeError):
-            with contextlib.suppress(ValueError, AttributeError):
-                order_date = datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    shipping_lines = []
+    if _decimal(delivery.get("total")):
+        amount = _text(delivery["total"])
+        shipping_lines.append({"method_title": _text(delivery.get("name")), "total_incl_vat": amount, "total": amount})
+    discount_lines = [
+        {"name": _text(row.get("name")), "total_incl_vat": _text(row.get("value"))}
+        for row in data.get("discounts") or []
+        if _decimal(row.get("value")) > 0
+    ]
 
-    raw_status = data.get("status_name", data.get("status", ""))
-    if status_mapper:
-        status = status_mapper.to_framework(raw_status)
-    else:
-        status = GOMAG_ORDER_STATUS_MAP.get(raw_status, OrderStatus.PENDING)
-
-    payment_method = data.get("payment_method", "")
-    if isinstance(data.get("payment"), dict):
-        payment_method = payment_method or data["payment"].get("name", "")
-    payment_type = GOMAG_PAYMENT_METHOD_MAP.get(payment_method, PaymentType.OTHER)
-
-    total = Decimal(str(data.get("total", 0)))
-    order_id = str(data.get("order_id") or data.get("number") or data.get("id", ""))
+    raw_status = data.get("status") or ""
+    status = _order_status(raw_status, status_mapper)
+    paid = _text(payment.get("completed")) == "1" or status == OrderStatus.DELIVERED
+    internal_id = _text(data.get("id"))
+    order_id = _text(data.get("number")) or internal_id
+    shipping = _map_contact(data.get("shipping") or {})
+    shipping_address = _map_address(data.get("shipping") or {})
 
     return Order(
         order_id=order_id,
-        external_id=str(data.get("id", "")) if data.get("id") else None,
+        external_id=internal_id or None,
         status=status,
         raw_status=raw_status,
-        payment_status=PaymentStatus.PAID if status == OrderStatus.DELIVERED else PaymentStatus.UNPAID,
-        payment_type=payment_type,
-        currency=data.get("currency_code", "RON"),
-        items=items,
-        billing=_map_billing_contact(data),
-        shipping=_map_shipping_contact(data),
-        shipping_address=_map_shipping_address(data),
-        delivery_address=_format_delivery_address(data),
+        payment_status=PaymentStatus.PAID if paid else PaymentStatus.UNPAID,
+        payment_type=_payment_type(payment),
+        currency=currency,
+        items=[_order_item(line, currency) for line in raw_items],
+        billing=_map_contact(data.get("billing") or {}),
+        shipping=shipping,
+        shipping_address=shipping_address,
+        delivery_address=_format_address(shipping_address),
         # masurat pe magazin viu (2026-10-07): `observation` e textul clientului, iar
         # `note` e istoricul de comentarii interne — {comment, user, time} — scrise de
         # oamenii din magazin. Sint doua lucruri diferite si merg in doua cimpuri.
         customer_note=customer_note_from(data, "observation"),
         internal_note=staff_notes_from(data.get("note")),
-        total=total,
-        created_at=order_date,
+        total=_decimal(data.get("total")),
+        created_at=_order_time(data.get("date")),
+        updated_at=_order_time(data.get("updated")),
+        external_url=f"{shop_url}/gomag/order/edit?order={internal_id}" if shop_url and internal_id else "",
         provider_meta=ProviderMeta(
             provider="gomag",
             raw_id=order_id,
@@ -242,42 +271,9 @@ def order_from_gomag(data: dict, *, status_mapper: StatusMapper | None = None) -
             fetched_at=datetime.now(UTC),
         ),
         extra={
-            k: v
-            for k, v in data.items()
-            if k
-            not in (
-                "order_id",
-                "status_name",
-                "status",
-                "currency_code",
-                "date_added",
-                "total",
-                "payment_method",
-                "firstname",
-                "lastname",
-                "email",
-                "telephone",
-                "company",
-                "payment_firstname",
-                "payment_lastname",
-                "payment_company",
-                "payment_address_1",
-                "payment_address_2",
-                "payment_city",
-                "payment_zone",
-                "payment_postcode",
-                "payment_country",
-                "shipping_firstname",
-                "shipping_lastname",
-                "shipping_company",
-                "shipping_address_1",
-                "shipping_address_2",
-                "shipping_city",
-                "shipping_zone",
-                "shipping_postcode",
-                "shipping_country",
-                "products",
-            )
+            **{k: v for k, v in data.items() if k not in ("id", "number", "items", "billing", "shipping", "total")},
+            "shipping_lines": shipping_lines,
+            "discount_lines": discount_lines,
         },
     )
 
@@ -310,12 +306,15 @@ def _normalize_gomag_list(response: dict | list, key: str = "") -> list[dict]:
 
 
 def orders_from_gomag(
-    response: dict | list, page: int = 1, *, status_mapper: StatusMapper | None = None
+    response: dict | list, page: int = 1, *, status_mapper: StatusMapper | None = None, shop_url: str = ""
 ) -> PaginatedResult[Order]:
     """Map a Gomag orders response to PaginatedResult[Order]."""
-    raw_orders = _normalize_gomag_list(response, key="orders")
-    orders = [order_from_gomag(o, status_mapper=status_mapper) for o in raw_orders]
-    has_more = len(raw_orders) > 0 and len(raw_orders) >= 100
+    # `orders` lipseste la {"error": "404", "message": ["NO DATA"]}, care vine cu HTTP 200
+    rows = response.get("orders") or [] if isinstance(response, dict) else response
+    raw_orders = list(rows.values()) if isinstance(rows, dict) else list(rows)
+    orders = [order_from_gomag(o, status_mapper=status_mapper, shop_url=shop_url) for o in raw_orders]
+    pages = int(response.get("pages") or 0) if isinstance(response, dict) else 0
+    has_more = bool(raw_orders) and (page < pages if pages else len(raw_orders) >= 100)
     return PaginatedResult(
         items=orders,
         cursor=str(page + 1) if has_more else None,
@@ -555,14 +554,18 @@ def bulk_updates_to_gomag(updates: list[ProductUpdate]) -> tuple[list[dict], Bul
 # ── Category mappers ──
 
 
+def _depth(parent) -> int:
+    return int(parent.get("depth") or 0) if isinstance(parent, dict) else 0
+
+
 def category_from_gomag(data: dict) -> ProductCategory:
     """Map a single Gomag category to a ProductCategory DTO."""
     cat_id = str(data.get("category_id") or data.get("id", ""))
     parents = data.get("parents", {})
     parent_id = None
     if isinstance(parents, dict) and parents:
-        # Last parent in dict is the direct parent
-        parent_id = str(list(parents.keys())[-1])
+        # every ancestor is listed; the direct parent is the deepest one (the last, when depth is missing)
+        parent_id = str(max(enumerate(parents), key=lambda pair: (_depth(parents[pair[1]]), pair[0]))[1])
     elif data.get("parent_id"):
         parent_id = str(data["parent_id"])
     return ProductCategory(

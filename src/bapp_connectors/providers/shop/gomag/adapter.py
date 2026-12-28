@@ -38,6 +38,7 @@ from bapp_connectors.providers.shop.gomag.manifest import manifest
 from bapp_connectors.providers.shop.gomag.mappers import (
     DEFAULT_LANG,
     GOMAG_ORDER_STATUS_MAP,
+    GOMAG_TZ,
     ORDER_STATUS_TO_GOMAG,
     _multilang,
     _normalize_gomag_list,
@@ -131,6 +132,9 @@ class GomagShopAdapter(
 
         self.client = GomagApiClient(http_client=http_client)
 
+        self._config = config or {}
+        shop_site = str(credentials.get("shop_site") or "").strip().rstrip("/")
+        self._shop_url = shop_site if not shop_site or "://" in shop_site else f"https://{shop_site}"
         self._status_mapper = StatusMapper.from_config(
             default_inbound=GOMAG_ORDER_STATUS_MAP,
             default_outbound=ORDER_STATUS_TO_GOMAG,
@@ -155,10 +159,30 @@ class GomagShopAdapter(
 
     # ── ShopPort ──
 
+    def _status_filter(self) -> str:
+        """The `order_status_ids` setting as Gomag's `statusIds` value ("33,47"), or ""."""
+        raw = str(self._config.get("order_status_ids") or "").strip()
+        ids = [part.strip() for part in raw.split(",") if part.strip()]
+        if not all(part.isdigit() for part in ids):
+            # Gomag ignores a filter it does not understand and answers with every order
+            raise ValueError(f"Gomag setting order_status_ids must hold numeric status ids, got {raw!r}")
+        return ",".join(ids)
+
     def get_orders(self, since: datetime | None = None, cursor: str | None = None) -> PaginatedResult[Order]:
+        """Orders, newest first.
+
+        With `order_status_ids` set, only those statuses, read whole: `since` is left out because an
+        order may wait for days before it is moved there, and one that failed to import must come back.
+        """
         page = int(cursor) if cursor else 1
-        response = self.client.get_orders(page=page)
-        return orders_from_gomag(response, page=page, status_mapper=self._status_mapper)
+        params: dict[str, str] = {}
+        if status_ids := self._status_filter():
+            params["statusIds"] = status_ids
+        elif since is not None:
+            local = since.astimezone(GOMAG_TZ) if since.tzinfo else since
+            params["updated"] = local.strftime("%Y-%m-%d %H:%M:%S")
+        response = self.client.get_orders(page=page, params=params)
+        return orders_from_gomag(response, page=page, status_mapper=self._status_mapper, shop_url=self._shop_url)
 
     def get_order(self, order_id: str) -> Order:
         response = self.client.get_order(order_id)
@@ -173,7 +197,7 @@ class GomagShopAdapter(
                 data = response
         else:
             data = response
-        return order_from_gomag(data, status_mapper=self._status_mapper)
+        return order_from_gomag(data, status_mapper=self._status_mapper, shop_url=self._shop_url)
 
     # ── OrderLookupCapability ──
 
@@ -188,7 +212,7 @@ class GomagShopAdapter(
         for data in orders.values():
             number = str(data.get("order_id") or data.get("number") or data.get("id", ""))
             if number == reference:
-                return order_from_gomag(data, status_mapper=self._status_mapper)
+                return order_from_gomag(data, status_mapper=self._status_mapper, shop_url=self._shop_url)
         return None
 
     def get_products(self, cursor: str | None = None) -> PaginatedResult[Product]:
@@ -287,7 +311,7 @@ class GomagShopAdapter(
         response = self.client.create_order(payload)
         items = _normalize_gomag_list(response)
         if items:
-            return order_from_gomag(items[0], status_mapper=self._status_mapper)
+            return order_from_gomag(items[0], status_mapper=self._status_mapper, shop_url=self._shop_url)
         return order
 
     def add_order_note(self, order_id: str, note: str, is_public: bool = False) -> None:
