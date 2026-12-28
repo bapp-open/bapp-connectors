@@ -82,6 +82,14 @@ def test_a_private_buyer_has_no_company_section():
     assert (order.billing.company_name, order.billing.vat_id) == ("", "")
 
 
+def test_contacts_keep_first_and_last_name_apart():
+    person = {**ORDER["billing"], "company": None, "firstname": "Ana Maria", "lastname": "Pop Ionescu"}
+    order = order_from_gomag(_order(billing=person, shipping={**person, "firstname": None}))
+    assert order.billing.name == "Ana Maria Pop Ionescu"
+    assert order.billing.extra == {"first_name": "Ana Maria", "last_name": "Pop Ionescu"}
+    assert (order.shipping.name, order.shipping.extra) == ("Pop Ionescu", {"first_name": "", "last_name": "Pop Ionescu"})
+
+
 def test_an_unknown_country_name_is_kept_as_it_came():
     order = order_from_gomag(_order(shipping={**ORDER["shipping"], "country": "Narnia"}))
     assert order.shipping.address.country == "Narnia"

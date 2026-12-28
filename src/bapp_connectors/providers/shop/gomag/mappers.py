@@ -131,8 +131,11 @@ def _map_address(section: dict) -> Address | None:
 
 
 def _map_contact(section: dict) -> Contact | None:
-    """`billing` or `shipping`. Every field may be null; `company` is a dict on billing, a string on shipping."""
-    name = f"{_text(section.get('firstname'))} {_text(section.get('lastname'))}".strip()
+    """`billing` or `shipping`. Every field may be null; `company` is a dict on billing, a string on shipping.
+
+    `name` is "first last"; `extra` keeps the two parts, which cannot be told apart again once joined."""
+    first_name, last_name = _text(section.get("firstname")), _text(section.get("lastname"))
+    name = f"{first_name} {last_name}".strip()
     company = section.get("company")
     details = company if isinstance(company, dict) else {"name": company}
     company_name = _text(details.get("name"))
@@ -145,6 +148,7 @@ def _map_contact(section: dict) -> Contact | None:
         email=_text(section.get("email")).lower(),
         phone=_text(section.get("phone")),
         address=_map_address(section),
+        extra={"first_name": first_name, "last_name": last_name},
     )
 
 

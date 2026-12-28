@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.59.0
+
+- Gomag order contacts keep the two parts of the name in `Contact.extra` (`first_name`, `last_name`); `name` is unchanged.
+
 ## 0.58.0
 
 - Gomag orders follow the live API: nested billing/shipping addresses, currency, payment type and paid flag, delivery cost
