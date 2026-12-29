@@ -60,3 +60,14 @@ def test_find_returns_none_when_missing(serve):
         assert box.find("INBOX", "") is None
         assert box.conversation(["INBOX"], "") == []
     assert fake.verbs().count("UID SEARCH") == searches
+
+
+def test_every_row_tells_the_uidvalidity_of_its_folder(serve):
+    """Rows of a conversation come from several folders, so the page cannot tell it for all of them."""
+    boxes = folders()
+    boxes["Sent"].uidvalidity = 9
+    with adapter_for(serve(boxes)).open_mailbox() as box:
+        found = box.conversation(["INBOX", "Sent"], "<a@x>")
+        page = box.page("Sent")
+    assert {(m.folder, m.uidvalidity) for m in found} == {("INBOX", "1"), ("Sent", "9")}
+    assert [m.uidvalidity for m in page.messages] == [page.uidvalidity] == ["9"]

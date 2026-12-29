@@ -208,25 +208,25 @@ class ImapLiveMailbox(LiveMailbox):
         uids.sort(reverse=True)
         shown = uids[: min(max(limit, 1), PAGE_LIMIT)]
         return MailPage(
-            messages=self._summaries(folder, shown),
+            messages=self._summaries(folder, shown, uidvalidity),
             uidvalidity=uidvalidity,
             next_before_uid=str(shown[-1]) if len(uids) > len(shown) else None,
         )
 
     @_imap_errors
     def find(self, folder: str, rfc_message_id: str) -> str | None:
-        self._select(folder)
-        found = self._summaries(folder, self._search_ids(rfc_message_id, "Message-ID"))
+        uidvalidity = self._select(folder)
+        found = self._summaries(folder, self._search_ids(rfc_message_id, "Message-ID"), uidvalidity)
         return next((message.uid for message in found if message.rfc_message_id == rfc_message_id), None)
 
     @_imap_errors
     def conversation(self, folders: list[str], root_id: str) -> list[MailSummary]:
         found: list[MailSummary] = []
         for folder in dict.fromkeys(folders):
-            self._select(folder)
+            uidvalidity = self._select(folder)
             uids = self._search_ids(root_id, "Message-ID", "References", "In-Reply-To")
             # HEADER searches for a piece of text, so the ids are compared again here.
-            found += [message for message in self._summaries(folder, uids) if message.root_id == root_id]
+            found += [message for message in self._summaries(folder, uids, uidvalidity) if message.root_id == root_id]
         return sorted(found, key=lambda message: (message.date or _LAST, int(message.uid)))
 
     def _search_text(self, query: str) -> list[int]:
@@ -261,7 +261,7 @@ class ImapLiveMailbox(LiveMailbox):
             raise _SearchRefusedError("The server refused the search")
         return [int(uid) for line in data if line for uid in line.split()]
 
-    def _summaries(self, folder: str, uids: list[int]) -> list[MailSummary]:
+    def _summaries(self, folder: str, uids: list[int], uidvalidity: str) -> list[MailSummary]:
         """In the order of `uids`; a message that disappeared meanwhile is left out."""
         rows: dict[int, MailSummary] = {}
 
@@ -269,7 +269,8 @@ class ImapLiveMailbox(LiveMailbox):
             for attributes in self._fetch(wanted, f"(UID FLAGS {items}BODY.PEEK[{SUMMARY_FIELDS}])"):
                 raw, uid = attributes.get("BODY[HEADER]"), int(attributes["UID"])
                 if isinstance(raw, bytes):
-                    rows[uid] = summary(str(uid), folder, raw, attributes["FLAGS"], attributes.get("BODYSTRUCTURE"))
+                    row = summary(str(uid), folder, raw, attributes["FLAGS"], attributes.get("BODYSTRUCTURE"))
+                    rows[uid] = row.model_copy(update={"uidvalidity": uidvalidity})
 
         try:
             read(uids, "BODYSTRUCTURE ")
@@ -279,7 +280,7 @@ class ImapLiveMailbox(LiveMailbox):
             # One structure was too long for imaplib, which stopped in the middle of the answer.
             self.close()
             self._conn = self._connect()
-            self._select(folder)
+            self._select(folder, uidvalidity=uidvalidity)
         # The structure only tells about the paperclip; a strange one must not hide its message.
         read([uid for uid in uids if uid not in rows], "")
         return [rows[uid] for uid in uids if uid in rows]

@@ -28,6 +28,8 @@ class MailSummary(BaseDTO):
 
     uid: str
     folder: str
+    #: Of the folder when the row was read: send it back with the UID.
+    uidvalidity: str = ""
     rfc_message_id: str = ""
     in_reply_to: str = ""
     root_id: str = ""
