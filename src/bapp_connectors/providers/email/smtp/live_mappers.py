@@ -5,6 +5,7 @@ from __future__ import annotations
 import mimetypes
 import re
 from datetime import UTC
+from email import message_from_bytes
 from email.errors import HeaderParseError
 from email.header import Header, decode_header
 from email.utils import getaddresses, parsedate_to_datetime
@@ -50,10 +51,27 @@ def addresses(msg: Message, name: str) -> list[EmailAddress]:
     """The addresses are split before decoding, so a comma inside an encoded name does not split them."""
     raw = [value if isinstance(value, str) else header_text(msg, name) for value in msg.get_all(name, [])]
     found = []
-    for display, address in getaddresses(raw):
+    try:
+        pairs = getaddresses(raw)
+    except Exception:  # RecursionError: comments nested hundreds of levels deep
+        return []
+    for display, address in pairs:
         if address:
             found.append(EmailAddress(name=_plain_text(display), address=address))
     return found
+
+
+def sender(msg: Message) -> EmailAddress | None:
+    """Who wrote it. In `Pop, Ion <ion@x>` and `boss@firm <other@x>` only the part in <> is the address."""
+    first = next(iter(addresses(msg, "From")), None)
+    if first and "@" in first.address:
+        return first
+    raw = msg.get("From", "")
+    raw = raw if isinstance(raw, str) else header_text(msg, "From")
+    match = re.search(r"<([^<>\s@]+@[^<>\s@]+)>", raw)
+    if match is None:
+        return first
+    return EmailAddress(name=_plain_text(raw[: match.start()]).strip('" '), address=match[1])
 
 
 def _ids(msg: Message, name: str) -> list[str]:
@@ -72,7 +90,6 @@ def summary_fields(uid: str, folder: str, msg: Message, flags: list) -> dict:
     """Everything a MailSummary takes from headers and flags."""
     own_id = "".join(str(msg.get("Message-ID", "")).split())
     parent = next((item for item in _ids(msg, "In-Reply-To") if item.startswith("<")), "")
-    marks = {str(flag).lower() for flag in flags}
     return {
         "uid": uid,
         "folder": folder,
@@ -80,25 +97,42 @@ def summary_fields(uid: str, folder: str, msg: Message, flags: list) -> dict:
         "in_reply_to": parent,
         "root_id": root_id(own_id, parent, _ids(msg, "References")),
         "subject": header_text(msg, "Subject"),
-        "sender": next(iter(addresses(msg, "From")), None),
+        "sender": sender(msg),
         "to": addresses(msg, "To"),
         "cc": addresses(msg, "Cc"),
         "date": _date(msg),
-        "is_read": "\\seen" in marks,
-        "is_flagged": "\\flagged" in marks,
+        **_marks(flags),
     }
 
 
-def summary(uid: str, folder: str, msg: Message, flags: list, bodystructure) -> MailSummary:
-    return MailSummary(**summary_fields(uid, folder, msg, flags), has_attachments=shows_paperclip(bodystructure))
+def _marks(flags: list) -> dict:
+    marks = {str(flag).lower() for flag in flags}
+    return {"is_read": "\\seen" in marks, "is_flagged": "\\flagged" in marks}
+
+
+def summary(uid: str, folder: str, headers: bytes, flags: list, bodystructure) -> MailSummary:
+    """A list row. A message nobody can read still gets one: it must not take the others with it."""
+    try:
+        fields = summary_fields(uid, folder, message_from_bytes(headers), flags)
+        return MailSummary(**fields, has_attachments=shows_paperclip(bodystructure))
+    except Exception:
+        return MailSummary(uid=uid, folder=folder, **_marks(flags))
 
 
 def shows_paperclip(bodystructure) -> bool:
     """Whether a person would say this message has a file; pictures placed in the text do not count."""
-    if not isinstance(bodystructure, list) or not bodystructure:
-        return False
-    if isinstance(bodystructure[0], list):
-        return any(shows_paperclip(part) for part in bodystructure if isinstance(part, list))
+    waiting = [bodystructure]  # not recursive: a sender chooses how deep it goes
+    while waiting:
+        part = waiting.pop()
+        if isinstance(part, list) and part:
+            if isinstance(part[0], list):
+                waiting += [child for child in part if isinstance(child, list)]
+            elif _is_file(part):
+                return True
+    return False
+
+
+def _is_file(bodystructure: list) -> bool:
     if _has_attachments_in_bodystructure(bodystructure):
         return True
     kind = _lower(bodystructure[0])
@@ -144,7 +178,7 @@ def _filename(part: Message, position: int) -> str:
         name = part.get_filename()
     except (LookupError, ValueError):
         name = None
-    name = re.split(r"[/\\]", _plain_text(name or ""))[-1].strip(". ")
+    name = re.split(r"[/\\]", _plain_text(name or "").encode("utf-8", "replace").decode())[-1].strip(". ")
     if name:
         return name
     if part.get_content_type() == "message/rfc822" and part.is_multipart():
@@ -174,6 +208,7 @@ def full_message(uid: str, folder: str, uidvalidity: str, msg: Message, flags: l
     for part in filter(_is_text_body, _leaves(msg)):
         bodies[part.get_content_type()].append(_decode_bytes(_content(part), part.get_content_charset()))
     html = "\n".join(bodies["text/html"])
+    placed = set(re.findall(r"cid:([^\"'\s<>()]+)", unquote(html)))
     attachments = []
     for attachment_id, name, part in _attachment_parts(uid, msg):
         content_id = str(part.get("Content-ID", "")).strip().strip("<>")
@@ -184,7 +219,7 @@ def full_message(uid: str, folder: str, uidvalidity: str, msg: Message, flags: l
                 content_type=part.get_content_type(),
                 size=len(_content(part)),
                 content_id=content_id,
-                inline=bool(content_id) and f"cid:{content_id}" in unquote(html),
+                inline=part.get_content_maintype() == "image" and content_id in placed,
             )
         )
     return MailMessage(

@@ -22,6 +22,8 @@ class LiveMailbox(ABC):
     """An open session. Reading never marks a message as read; only `set_seen` does.
 
     Folders are the account's own: other people's and shared ones are neither listed nor accepted.
+    Pass the `uidvalidity` a UID came with: if the server renumbered the folder, the call is refused
+    instead of touching another message.
     """
 
     @abstractmethod
@@ -35,10 +37,10 @@ class LiveMailbox(ABC):
         """The newest messages older than `before_uid`; `query` searches headers and text on the server."""
 
     @abstractmethod
-    def get(self, folder: str, uid: str) -> MailMessage: ...
+    def get(self, folder: str, uid: str, *, uidvalidity: str = "") -> MailMessage: ...
 
     @abstractmethod
-    def attachment(self, folder: str, uid: str, attachment_id: str) -> EmailAttachmentContent: ...
+    def attachment(self, folder: str, uid: str, attachment_id: str, *, uidvalidity: str = "") -> EmailAttachmentContent: ...
 
     @abstractmethod
     def find(self, folder: str, rfc_message_id: str) -> str | None:
@@ -49,10 +51,10 @@ class LiveMailbox(ABC):
         """The messages of these folders that share `root_id`, oldest first."""
 
     @abstractmethod
-    def set_seen(self, folder: str, uid: str, seen: bool) -> None: ...
+    def set_seen(self, folder: str, uid: str, seen: bool, *, uidvalidity: str = "") -> None: ...
 
     @abstractmethod
-    def move(self, folder: str, uid: str, target: str) -> None: ...
+    def move(self, folder: str, uid: str, target: str, *, uidvalidity: str = "") -> None: ...
 
 
 class LiveMailboxCapability(ABC):

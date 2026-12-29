@@ -7,6 +7,7 @@ Uses Python's smtplib for sending and imaplib for inbox reading.
 
 from __future__ import annotations
 
+import copy
 import smtplib
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -247,6 +248,10 @@ class SMTPEmailAdapter(EmailPort, InboxCapability, LiveMailboxCapability):
         message = self.client.build_message(**fields)
         sender = fields["from_email"] or self.client.from_email
         recipients = [*fields["to"], *(fields["cc"] or []), *(fields["bcc"] or [])]
+        kept = message
+        if fields["bcc"]:  # written before sending: a header that fails after it would report a sent email as failed
+            kept = copy.deepcopy(message)
+            kept["Bcc"] = ", ".join(fields["bcc"])
         result = self.client.submit(message, sender, recipients)
         outcome = result.status
         if result.refused:
@@ -254,10 +259,8 @@ class SMTPEmailAdapter(EmailPort, InboxCapability, LiveMailboxCapability):
         if outcome == "unknown" and self.imap_client and is_in_sent(self.open_mailbox, extra["rfc_message_id"]):
             outcome, extra["sent_copy"] = "sent", "existing"
         elif outcome in ("sent", "partial"):
-            if fields["bcc"]:
-                message["Bcc"] = ", ".join(fields["bcc"])
             extra["sent_copy"] = (
-                keep_sent_copy(self.open_mailbox, message, extra["rfc_message_id"]) if self.imap_client else "no_folder"
+                keep_sent_copy(self.open_mailbox, kept, extra["rfc_message_id"]) if self.imap_client else "no_folder"
             )
         extra["outcome"] = outcome
         delivered = outcome in ("sent", "partial")

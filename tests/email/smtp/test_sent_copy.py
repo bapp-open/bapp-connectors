@@ -188,3 +188,8 @@ def test_several_people_in_to(serve, smtp, boxes, sent_copy):
     _, recipients, raw = smtp.handed[0]
     assert recipients == ["a@x.test", "d@x.test", "b@x.test", "c@x.test"]
     assert email.message_from_bytes(raw)["To"] == "a@x.test, d@x.test"
+
+
+def test_a_bcc_that_cannot_be_written_stops_before_sending(serve, smtp, boxes):
+    report = send(serve(boxes), bcc=[" :"])
+    assert (report.extra["outcome"], smtp.handed) == ("failed", [])

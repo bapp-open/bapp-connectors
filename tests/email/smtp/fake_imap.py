@@ -12,6 +12,7 @@ import socketserver
 import threading
 from dataclasses import dataclass, field
 from email import policy
+from email.parser import BytesHeaderParser
 
 PASSWORD = "secret"
 PRE_LOGIN = "IMAP4rev1 LITERAL+"  # like Dovecot: the full list comes only after login
@@ -104,6 +105,10 @@ def _tokens(parts: list[bytes]) -> list[str]:
 
 def _quoted(value) -> str:
     return "NIL" if value is None else '"' + str(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _structure(raw: bytes) -> str:
+    return _bodystructure(email.message_from_bytes(raw))
 
 
 def _bodystructure(part) -> str:
@@ -207,7 +212,7 @@ class Session:
             return lambda m: "\\Deleted" not in m.flags
         if key == "HEADER":
             name, value = args.pop(0), args.pop(0)
-            return lambda m: value.lower() in str(email.message_from_bytes(m.raw)[name] or "").lower()
+            return lambda m: value.lower() in str(BytesHeaderParser().parsebytes(m.raw)[name] or "").lower()
         if key == "TEXT":
             value = args.pop(0).lower()
             return lambda m: value in self._text(m)
@@ -225,12 +230,12 @@ class Session:
 
     def uid_fetch(self, uids, items):
         for number, message in self._pick(uids):
-            parsed = email.message_from_bytes(message.raw)
+            parsed = BytesHeaderParser().parsebytes(message.raw)
             out = [f"UID {message.uid}", f"FLAGS ({' '.join(sorted(message.flags))})"]
             if "RFC822.SIZE" in items:
                 out.append(f"RFC822.SIZE {message.size if hasattr(message, 'size') else len(message.raw)}")
             if "BODYSTRUCTURE" in items:
-                out.append(f"BODYSTRUCTURE {_bodystructure(parsed)}")
+                out.append(f"BODYSTRUCTURE {_structure(message.raw)}")
             line, literal = f"* {number} FETCH ({' '.join(out)}", None
             if fields := re.search(r"BODY\.PEEK\[(HEADER\.FIELDS \(([^)]*)\))\]", items):
                 wanted = {name.lower() for name in fields[2].split()}

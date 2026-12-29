@@ -33,7 +33,7 @@ from bapp_connectors.providers.email.smtp.live_mappers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from email.message import Message
 
     from bapp_connectors.core.dto import (
@@ -53,6 +53,7 @@ CONVERSATION_LIMIT = 200
 imaplib._MAXLINE = max(imaplib._MAXLINE, 10_000_000)
 #: Bound here because tests replace `imaplib.IMAP4`.
 IMAP_ABORT = imaplib.IMAP4.abort
+IMAP_READONLY = imaplib.IMAP4.readonly
 _LAST = datetime.max.replace(tzinfo=UTC)
 
 #: Login refusals that say nothing about the password (RFC 5530).
@@ -85,9 +86,19 @@ def _imap_errors(method):
         try:
             return method(*args, **kwargs)
         except (OSError, IMAP_PROTOCOL_ERROR) as exc:
-            raise _connector_error(exc) from exc
+            # imaplib quotes what it could not read, which may be a line of somebody's email.
+            kind = IMAPConnectionError if isinstance(exc, (OSError, IMAP_ABORT)) else IMAPFetchError
+            raise kind(f"The mail server's answer could not be used ({type(exc).__name__})") from None
 
     return wrapper
+
+
+def _read_message(read: Callable, *args):
+    """What a sender put in a message may break any parser; only that message fails."""
+    try:
+        return read(*args)
+    except Exception as exc:
+        raise IMAPFetchError(f"The message cannot be read ({type(exc).__name__})") from None
 
 
 @contextlib.contextmanager
@@ -102,18 +113,23 @@ def open_live_mailbox(client: IMAPClient, *, timeout: int) -> Iterator[LiveMailb
         if refused and not isinstance(error, IMAPConnectionError) and not _NOT_THE_PASSWORD.search(str(exc)):
             error = AuthenticationError(f"IMAP authentication failed: {exc}")
         raise error from exc
+    box = ImapLiveMailbox(conn, session._connect)
     try:
-        yield ImapLiveMailbox(conn)
+        yield box
     finally:
-        with contextlib.suppress(Exception):
-            conn.logout()
+        box.close()
 
 
 class ImapLiveMailbox(LiveMailbox):
-    def __init__(self, conn: imaplib.IMAP4):
+    def __init__(self, conn: imaplib.IMAP4, connect: Callable[[], imaplib.IMAP4]):
         self._conn = conn
+        self._connect = connect
         self._folders: list[MailFolder] | None = None
         self._capabilities: set[str] | None = None
+
+    def close(self) -> None:
+        with contextlib.suppress(Exception):
+            self._conn.logout()
 
     # ── Folders ──
 
@@ -147,7 +163,12 @@ class ImapLiveMailbox(LiveMailbox):
         return parse_namespace(data[0].decode("utf-8", "replace"))[1]
 
     def _unread(self, name: str) -> int | None:
-        status, data = self._conn.status(self._mailbox(name), "(UNSEEN)")
+        try:
+            status, data = self._conn.status(self._mailbox(name), "(UNSEEN)")
+        except IMAP_PROTOCOL_ERROR as exc:
+            if isinstance(exc, IMAP_ABORT):
+                raise
+            return None
         line = b" ".join(part for item in data or [] for part in (item if isinstance(item, tuple) else (item or b"",)))
         match = re.search(rb"UNSEEN (\d+)", line)
         return int(match[1]) if status == "OK" and match else None
@@ -156,24 +177,34 @@ class ImapLiveMailbox(LiveMailbox):
     def _mailbox(name: str) -> bytes:
         return _quote_mailbox(name).encode("utf-8")  # bytes: imaplib refuses text outside ASCII
 
-    def _select(self, name: str, *, readonly: bool = True) -> str:
-        """Open one of the account's own folders; returns its UIDVALIDITY."""
+    def _select(self, name: str, *, readonly: bool = True, uidvalidity: str = "") -> str:
+        """Open one of the account's own folders; returns its UIDVALIDITY.
+
+        With `uidvalidity`, refuse when the server renumbered the folder since the caller read it.
+        """
         if all(folder.name != name for folder in self.folders()):
             raise MailFolderNotFoundError("This folder is not in the mailbox")
-        status, _ = self._conn.select(self._mailbox(name), readonly=readonly)
+        try:
+            status, _ = self._conn.select(self._mailbox(name), readonly=readonly)
+        except IMAP_READONLY:
+            raise IMAPFetchError("This folder is read-only") from None
         if status != "OK":
             raise MailFolderNotFoundError("The folder cannot be opened")
         _, data = self._conn.response("UIDVALIDITY")
-        return data[0].decode() if data and data[0] else ""
+        current = data[0].decode("ascii", "replace") if data and data[0] else ""
+        if uidvalidity and current != uidvalidity:
+            raise MailMessageNotFoundError("The folder was rebuilt on the server; read it again")
+        return current
 
     # ── Messages ──
 
     @_imap_errors
     def page(self, folder: str, *, before_uid: str | None = None, limit: int = 50, query: str = "") -> MailPage:
+        before = None if before_uid is None else _uid(before_uid)
         uidvalidity = self._select(folder)
         uids = self._search_text(query)
-        if before_uid is not None:
-            uids = [uid for uid in uids if uid < _uid(before_uid)]
+        if before is not None:
+            uids = [uid for uid in uids if uid < before]
         uids.sort(reverse=True)
         shown = uids[: min(max(limit, 1), PAGE_LIMIT)]
         return MailPage(
@@ -207,8 +238,8 @@ class ImapLiveMailbox(LiveMailbox):
         self._conn.literal = query.encode("utf-8")  # imaplib sends it as the last argument
         try:
             return self._search("CHARSET", "UTF-8", "UNDELETED", "TEXT")
-        except _SearchRefusedError as exc:
-            raise MailSearchNotSupportedError("The server cannot search for letters with diacritics") from exc
+        except _SearchRefusedError:
+            raise MailSearchNotSupportedError("The server cannot search for letters with diacritics") from None
 
     def _search_ids(self, rfc_id: str, *headers: str) -> list[int]:
         """The newest messages with this id somewhere in one of the headers."""
@@ -225,20 +256,32 @@ class ImapLiveMailbox(LiveMailbox):
         except IMAP_PROTOCOL_ERROR as exc:
             if isinstance(exc, IMAP_ABORT):
                 raise
-            raise _SearchRefusedError("The server refused the search") from exc
+            raise _SearchRefusedError("The server refused the search") from None  # its answer quotes the text
         if status != "OK":
             raise _SearchRefusedError("The server refused the search")
         return [int(uid) for line in data if line for uid in line.split()]
 
     def _summaries(self, folder: str, uids: list[int]) -> list[MailSummary]:
         """In the order of `uids`; a message that disappeared meanwhile is left out."""
-        rows = {}
-        for attributes in self._fetch(uids, f"(UID FLAGS BODYSTRUCTURE BODY.PEEK[{SUMMARY_FIELDS}])"):
-            raw = attributes.get("BODY[HEADER]")
-            if isinstance(raw, bytes):
-                uid = int(attributes["UID"])
-                msg = email.message_from_bytes(raw)
-                rows[uid] = summary(str(uid), folder, msg, attributes["FLAGS"], attributes.get("BODYSTRUCTURE"))
+        rows: dict[int, MailSummary] = {}
+
+        def read(wanted: list[int], items: str) -> None:
+            for attributes in self._fetch(wanted, f"(UID FLAGS {items}BODY.PEEK[{SUMMARY_FIELDS}])"):
+                raw, uid = attributes.get("BODY[HEADER]"), int(attributes["UID"])
+                if isinstance(raw, bytes):
+                    rows[uid] = summary(str(uid), folder, raw, attributes["FLAGS"], attributes.get("BODYSTRUCTURE"))
+
+        try:
+            read(uids, "BODYSTRUCTURE ")
+        except IMAP_PROTOCOL_ERROR as exc:
+            if isinstance(exc, IMAP_ABORT):
+                raise
+            # One structure was too long for imaplib, which stopped in the middle of the answer.
+            self.close()
+            self._conn = self._connect()
+            self._select(folder)
+        # The structure only tells about the paperclip; a strange one must not hide its message.
+        read([uid for uid in uids if uid not in rows], "")
         return [rows[uid] for uid in uids if uid in rows]
 
     def _fetch(self, uids: list[int], items: str) -> Iterator[dict]:
@@ -252,15 +295,15 @@ class ImapLiveMailbox(LiveMailbox):
                 yield {**attributes, "FLAGS": attributes.get("FLAGS") or []}
 
     @_imap_errors
-    def get(self, folder: str, uid: str) -> MailMessage:
-        uidvalidity = self._select(folder)
+    def get(self, folder: str, uid: str, *, uidvalidity: str = "") -> MailMessage:
+        current = self._select(folder, uidvalidity=uidvalidity)
         msg, flags = self._download(uid)
-        return full_message(uid, folder, uidvalidity, msg, flags)
+        return _read_message(full_message, uid, folder, current, msg, flags)
 
     @_imap_errors
-    def attachment(self, folder: str, uid: str, attachment_id: str) -> EmailAttachmentContent:
-        self._select(folder)
-        found = attachment_content(uid, attachment_id, self._download(uid)[0])
+    def attachment(self, folder: str, uid: str, attachment_id: str, *, uidvalidity: str = "") -> EmailAttachmentContent:
+        self._select(folder, uidvalidity=uidvalidity)
+        found = _read_message(attachment_content, uid, attachment_id, self._download(uid)[0])
         if found is None:
             raise MailMessageNotFoundError("The message has no such attachment")
         return found
@@ -279,23 +322,23 @@ class ImapLiveMailbox(LiveMailbox):
         raw = attributes.get("BODY[]")
         if not isinstance(raw, bytes):
             raise IMAPFetchError("The server did not send the message")
-        return email.message_from_bytes(raw), attributes["FLAGS"]
+        return _read_message(email.message_from_bytes, raw), attributes["FLAGS"]
 
     # ── Changes ──
 
     @_imap_errors
-    def set_seen(self, folder: str, uid: str, seen: bool) -> None:
-        self._select(folder, readonly=False)
+    def set_seen(self, folder: str, uid: str, seen: bool, *, uidvalidity: str = "") -> None:
+        self._select(folder, readonly=False, uidvalidity=uidvalidity)
         self._one(uid, "(UID FLAGS)")
         self._change("STORE", uid, "+FLAGS" if seen else "-FLAGS", "(\\Seen)")
 
     @_imap_errors
-    def move(self, folder: str, uid: str, target: str) -> None:
+    def move(self, folder: str, uid: str, target: str, *, uidvalidity: str = "") -> None:
         if all(known.name != target for known in self.folders()):
             raise MailFolderNotFoundError("The target folder is not in the mailbox")
         if target == folder:
             return
-        self._select(folder, readonly=False)
+        self._select(folder, readonly=False, uidvalidity=uidvalidity)
         self._one(uid, "(UID FLAGS)")
         if self._supports("MOVE"):
             self._change("MOVE", uid, self._mailbox(target))

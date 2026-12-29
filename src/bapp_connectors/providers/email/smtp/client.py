@@ -358,8 +358,7 @@ class SMTPClient:
         except smtplib.SMTPRecipientsRefused as exc:
             return SubmitOutcome("failed", refused=exc.recipients, error=str(exc))
         except smtplib.SMTPException as exc:  # before OSError, which it extends
-            lost = isinstance(exc, smtplib.SMTPServerDisconnected)
-            return SubmitOutcome("unknown" if lost else "failed", error=str(exc) or type(exc).__name__)
+            return SubmitOutcome(_submit_status(exc), error=str(exc) or type(exc).__name__)
         except OSError as exc:
             # The server may already have taken the message; only it knows.
             return SubmitOutcome("unknown", error=str(exc) or type(exc).__name__)
@@ -367,6 +366,12 @@ class SMTPClient:
             with contextlib.suppress(Exception):
                 connection.quit()
 
+
+
+def _submit_status(exc: smtplib.SMTPException) -> str:
+    """"unknown" when the server may have taken the message: it went away, or its reply had no code (-1)."""
+    unreadable = isinstance(exc, smtplib.SMTPDataError) and exc.smtp_code < 0
+    return "unknown" if unreadable or isinstance(exc, smtplib.SMTPServerDisconnected) else "failed"
 
 
 def _decode_bytes(data: bytes, charset: str | None) -> str:
@@ -378,12 +383,14 @@ def _decode_bytes(data: bytes, charset: str | None) -> str:
     fail the fetch of the whole folder on every run.
     """
     try:
-        return data.decode(charset or "utf-8", errors="replace")
-    except LookupError:
+        text = data.decode(charset or "utf-8", errors="replace")
+    except (LookupError, ValueError):  # ValueError: "idna", "undefined", a NUL in the name
         try:
             return data.decode("utf-8")
         except UnicodeDecodeError:
             return data.decode("latin-1")
+    # utf-7 and the like can spell half of a surrogate pair, which no UTF-8 answer can carry.
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 def _decode_header_value(value: str) -> str:
