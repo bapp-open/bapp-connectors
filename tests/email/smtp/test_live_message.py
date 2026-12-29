@@ -183,3 +183,17 @@ def test_move_to_the_same_folder_does_nothing(serve):
     with adapter_for(serve(boxes)).open_mailbox() as box:
         box.move("INBOX", "1", "INBOX")
     assert [m.uid for m in boxes["INBOX"].messages] == [1, 2]
+
+
+def test_pictures_of_the_text_come_with_it_and_stay_out_of_logs(serve):
+    message = mail()
+    message.set_content('<img src="cid:logo">', subtype="html")
+    message.add_related(b"\x89PNG-logo", maintype="image", subtype="png", cid="<logo>")
+    message.add_attachment(b"%PDF", maintype="application", subtype="pdf", filename="a.pdf")
+    inbox = Folder()
+    inbox.add(message.as_bytes())
+    with adapter_for(serve({"INBOX": inbox})).open_mailbox() as box:
+        got = box.get("INBOX", "1")
+    assert [(a.inline, a.content) for a in got.attachments] == [(True, b"\x89PNG-logo"), (False, b"")]
+    assert "PNG-logo" not in repr(got)
+    assert "content\":" not in got.model_dump_json()
