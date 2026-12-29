@@ -362,17 +362,17 @@ def describe_imap_failure(
 # ── Live mailbox ──
 
 
-class MailFolderNotFound(PermanentProviderError):
+class MailFolderNotFoundError(PermanentProviderError):
     """The folder does not exist, or is not one of the account's own folders."""
 
 
-class MailMessageNotFound(PermanentProviderError):
+class MailMessageNotFoundError(PermanentProviderError):
     """The message (or one of its attachments) is no longer in the folder."""
 
 
-class MailTooBig(PermanentProviderError):
+class MailTooBigError(PermanentProviderError):
     """The message is larger than a live read brings over."""
 
 
-class MailSearchNotSupported(UnsupportedFeatureError):
+class MailSearchNotSupportedError(UnsupportedFeatureError):
     """The server cannot search for this text."""

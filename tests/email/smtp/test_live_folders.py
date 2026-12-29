@@ -2,23 +2,10 @@ import pytest
 
 from bapp_connectors.core.capabilities import LiveMailboxCapability
 from bapp_connectors.core.errors import AuthenticationError, ConfigurationError
-from bapp_connectors.providers.email.smtp.errors import MailFolderNotFound
+from bapp_connectors.providers.email.smtp.errors import MailFolderNotFoundError
 
-from .fake_imap import FakeIMAP, Folder
+from .fake_imap import Folder
 from .live_support import adapter_for, mail
-
-
-@pytest.fixture
-def serve():
-    started = []
-
-    def start(folders, **options):
-        started.append(FakeIMAP(folders, **options))
-        return started[-1]
-
-    yield start
-    for fake in started:
-        fake.close()
 
 
 def listed(fake, **options):
@@ -76,7 +63,7 @@ def test_shared_prefix_is_left_out_without_namespace_support(serve):
 @pytest.mark.parametrize("name", [SHARED, "Nimic"])
 def test_unknown_or_shared_folder_is_refused(serve, name):
     fake = serve({"INBOX": Folder(), SHARED: Folder()})
-    with adapter_for(fake).open_mailbox() as box, pytest.raises(MailFolderNotFound):
+    with adapter_for(fake).open_mailbox() as box, pytest.raises(MailFolderNotFoundError):
         box.page(name)
     assert not {"SELECT", "EXAMINE"} & set(fake.verbs())
 

@@ -3,23 +3,29 @@
 from __future__ import annotations
 
 import contextlib
+import email
 import functools
+import imaplib
 import re
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from bapp_connectors.core.capabilities.live_mailbox import LiveMailbox
+from bapp_connectors.core.dto import MailPage
 from bapp_connectors.core.errors import AuthenticationError, ConnectorError
-from bapp_connectors.providers.email.smtp.client import IMAPClient, _quote_mailbox
+from bapp_connectors.providers.email.smtp.client import IMAPClient, _iter_fetch_attributes, _quote_mailbox
 from bapp_connectors.providers.email.smtp.errors import (
     IMAP_PROTOCOL_ERROR,
     IMAPConnectionError,
     IMAPFetchError,
-    MailFolderNotFound,
+    MailFolderNotFoundError,
+    MailMessageNotFoundError,
+    MailSearchNotSupportedError,
 )
 from bapp_connectors.providers.email.smtp.folders import own_folders, parse_list, parse_namespace
+from bapp_connectors.providers.email.smtp.live_mappers import SUMMARY_FIELDS, plain_attribute_names, summary
 
 if TYPE_CHECKING:
-    import imaplib
     from collections.abc import Iterator
 
     from bapp_connectors.core.dto import (
@@ -27,18 +33,37 @@ if TYPE_CHECKING:
         FolderRole,
         MailFolder,
         MailMessage,
-        MailPage,
         MailSummary,
     )
+
+PAGE_LIMIT = 50
+#: Messages looked at per folder when putting a conversation together.
+CONVERSATION_LIMIT = 200
+#: imaplib gives up on an answer line over 1,000,000 bytes; the SEARCH answer of a folder with
+#: about 150,000 messages is one longer line.
+imaplib._MAXLINE = max(imaplib._MAXLINE, 10_000_000)
+#: Bound here because tests replace `imaplib.IMAP4`.
+IMAP_ABORT = imaplib.IMAP4.abort
+_LAST = datetime.max.replace(tzinfo=UTC)
 
 #: Login refusals that say nothing about the password (RFC 5530).
 _NOT_THE_PASSWORD = re.compile(r"\[(UNAVAILABLE|INUSE|LIMIT|SERVERBUG)\]", re.IGNORECASE)
 
 
+class _SearchRefusedError(IMAPFetchError):
+    """The server answered NO or BAD to a search."""
+
+
+def _uid(value: str) -> int:
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", str(value), re.ASCII):
+        raise MailMessageNotFoundError("This is not a message id")
+    return int(value)
+
+
 def _connector_error(exc: Exception) -> ConnectorError:
     if isinstance(exc, ConnectorError):
         return exc
-    if isinstance(exc, OSError) or type(exc).__name__ == "abort":  # imaplib.IMAP4.abort: the session is gone
+    if isinstance(exc, (OSError, IMAP_ABORT)):  # abort: the server closed the session
         return IMAPConnectionError(f"IMAP connection error: {str(exc) or type(exc).__name__}")
     return IMAPFetchError(f"IMAP error: {exc}")
 
@@ -125,10 +150,10 @@ class ImapLiveMailbox(LiveMailbox):
     def _select(self, name: str, *, readonly: bool = True) -> str:
         """Open one of the account's own folders; returns its UIDVALIDITY."""
         if all(folder.name != name for folder in self.folders()):
-            raise MailFolderNotFound("This folder is not in the mailbox")
+            raise MailFolderNotFoundError("This folder is not in the mailbox")
         status, _ = self._conn.select(self._mailbox(name), readonly=readonly)
         if status != "OK":
-            raise MailFolderNotFound("The folder cannot be opened")
+            raise MailFolderNotFoundError("The folder cannot be opened")
         _, data = self._conn.response("UIDVALIDITY")
         return data[0].decode() if data and data[0] else ""
 
@@ -136,19 +161,91 @@ class ImapLiveMailbox(LiveMailbox):
 
     @_imap_errors
     def page(self, folder: str, *, before_uid: str | None = None, limit: int = 50, query: str = "") -> MailPage:
+        uidvalidity = self._select(folder)
+        uids = self._search_text(query)
+        if before_uid is not None:
+            uids = [uid for uid in uids if uid < _uid(before_uid)]
+        uids.sort(reverse=True)
+        shown = uids[: min(max(limit, 1), PAGE_LIMIT)]
+        return MailPage(
+            messages=self._summaries(folder, shown),
+            uidvalidity=uidvalidity,
+            next_before_uid=str(shown[-1]) if len(uids) > len(shown) else None,
+        )
+
+    @_imap_errors
+    def find(self, folder: str, rfc_message_id: str) -> str | None:
         self._select(folder)
-        raise NotImplementedError
+        found = self._summaries(folder, self._search_ids(rfc_message_id, "Message-ID"))
+        return next((message.uid for message in found if message.rfc_message_id == rfc_message_id), None)
+
+    @_imap_errors
+    def conversation(self, folders: list[str], root_id: str) -> list[MailSummary]:
+        found: list[MailSummary] = []
+        for folder in dict.fromkeys(folders):
+            self._select(folder)
+            uids = self._search_ids(root_id, "Message-ID", "References", "In-Reply-To")
+            # HEADER searches for a piece of text, so the ids are compared again here.
+            found += [message for message in self._summaries(folder, uids) if message.root_id == root_id]
+        return sorted(found, key=lambda message: (message.date or _LAST, int(message.uid)))
+
+    def _search_text(self, query: str) -> list[int]:
+        query = re.sub(r"[\x00-\x1f\x7f]+", " ", query).strip()
+        if not query:
+            return self._search("UNDELETED")
+        if query.isascii():
+            return self._search("UNDELETED", "TEXT", _quote_mailbox(query))
+        self._conn.literal = query.encode("utf-8")  # imaplib sends it as the last argument
+        try:
+            return self._search("CHARSET", "UTF-8", "UNDELETED", "TEXT")
+        except _SearchRefusedError as exc:
+            raise MailSearchNotSupportedError("The server cannot search for letters with diacritics") from exc
+
+    def _search_ids(self, rfc_id: str, *headers: str) -> list[int]:
+        """The newest messages with this id somewhere in one of the headers."""
+        if not rfc_id or not rfc_id.isascii() or not rfc_id.isprintable():
+            return []
+        criteria: list[str] = []
+        for header in headers:
+            criteria = (["OR"] if criteria else []) + criteria + ["HEADER", header, _quote_mailbox(rfc_id)]
+        return sorted(self._search("UNDELETED", *criteria), reverse=True)[:CONVERSATION_LIMIT]
+
+    def _search(self, *criteria: str) -> list[int]:
+        try:
+            status, data = self._conn.uid("SEARCH", *criteria)
+        except IMAP_PROTOCOL_ERROR as exc:
+            if isinstance(exc, IMAP_ABORT):
+                raise
+            raise _SearchRefusedError("The server refused the search") from exc
+        if status != "OK":
+            raise _SearchRefusedError("The server refused the search")
+        return [int(uid) for line in data if line for uid in line.split()]
+
+    def _summaries(self, folder: str, uids: list[int]) -> list[MailSummary]:
+        """In the order of `uids`; a message that disappeared meanwhile is left out."""
+        rows = {}
+        for attributes in self._fetch(uids, f"(UID FLAGS BODYSTRUCTURE BODY.PEEK[{SUMMARY_FIELDS}])"):
+            raw = attributes.get("BODY[HEADER]")
+            if isinstance(raw, bytes):
+                uid = int(attributes["UID"])
+                msg = email.message_from_bytes(raw)
+                rows[uid] = summary(str(uid), folder, msg, attributes["FLAGS"], attributes.get("BODYSTRUCTURE"))
+        return [rows[uid] for uid in uids if uid in rows]
+
+    def _fetch(self, uids: list[int], items: str) -> Iterator[dict]:
+        if not uids:
+            return
+        status, data = self._conn.uid("FETCH", ",".join(map(str, uids)), items)
+        if status != "OK":
+            raise IMAPFetchError("The server did not send the messages")
+        for attributes in _iter_fetch_attributes(plain_attribute_names([item for item in data if item is not None])):
+            if str(attributes.get("UID", "")).isdigit() and int(attributes["UID"]) in uids:
+                yield {**attributes, "FLAGS": attributes.get("FLAGS") or []}
 
     def get(self, folder: str, uid: str) -> MailMessage:
         raise NotImplementedError
 
     def attachment(self, folder: str, uid: str, attachment_id: str) -> EmailAttachmentContent:
-        raise NotImplementedError
-
-    def find(self, folder: str, rfc_message_id: str) -> str | None:
-        raise NotImplementedError
-
-    def conversation(self, folders: list[str], root_id: str) -> list[MailSummary]:
         raise NotImplementedError
 
     def set_seen(self, folder: str, uid: str, seen: bool) -> None:
