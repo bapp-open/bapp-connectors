@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.60.0
+
+- SMTP Email can browse a mailbox live over IMAP, without keeping a copy (`open_mailbox()`): folders, paged list, search,
+  conversations, full message with inline pictures, attachments, read flag and move. Every row carries the `uidvalidity`
+  of its folder; sent back with the UID, it stops an old UID from reaching another message.
+- SMTP Email sends to several `To` addresses (`extra["to"]`), can put a copy in the Sent folder (`extra["sent_copy"]`) and
+  reports the exact outcome (`extra["outcome"]`: `sent`, `partial`, `failed`, `unknown`). Without these keys nothing changes.
+
 ## 0.59.0
 
 - Gomag order contacts keep the two parts of the name in `Contact.extra` (`first_name`, `last_name`); `name` is unchanged.
