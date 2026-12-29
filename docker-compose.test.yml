@@ -9,6 +9,18 @@
 
 services:
 
+  # ── Email Services ──
+
+  greenmail:  # SMTP + IMAP with accounts, for the live mailbox
+    image: greenmail/standalone:2.1.5
+    ports:
+      - "127.0.0.1:13025:3025"
+      - "127.0.0.1:13143:3143"
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=contact:secret@example.test,client:secret@example.test -Dgreenmail.users.login=email
+
   # ── Storage Services ──
 
   minio:

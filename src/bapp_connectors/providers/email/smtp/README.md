@@ -194,3 +194,31 @@ uv run --extra dev pytest tests/email/smtp/ -v -p no:django
 The default pytest configuration excludes integration tests. Regression tests
 mock the SMTP transport and inspect serialized MIME and delivery reports; they
 send no real emails.
+
+## Live mailbox
+
+`open_mailbox()` browses the mailbox like a mail client, over one IMAP login:
+
+```python
+with adapter.open_mailbox() as box:
+    page = box.page("INBOX", query="ofertă")            # newest first, 50 at most
+    older = box.page("INBOX", before_uid=page.next_before_uid, query="ofertă")
+    message = box.get("INBOX", page.messages[0].uid)    # does not mark it as read
+    thread = box.conversation(["INBOX", "Sent"], message.root_id)
+```
+
+- Folders of other users and shared namespaces are neither listed nor accepted.
+- A UID is valid only together with the page's `uidvalidity`.
+- Messages over 40 MB raise `MailTooBigError`; missing ones raise `MailMessageNotFoundError`.
+- Without `UIDPLUS`, `move` leaves the original marked `\Deleted` (hidden from lists) instead of expunging the folder.
+
+## Copy in Sent and exact outcome
+
+`send` with `extra["sent_copy"] = True` keeps a copy (with Bcc) in the Sent folder and fills `report.extra`:
+
+| Key | Values |
+|---|---|
+| `outcome` | `sent`, `partial` (see `refused_recipients`), `failed`, `unknown` (the connection broke after the message was handed over: do not resend blindly) |
+| `sent_copy` | `saved`, `existing` (the server saved it itself), `failed`, `no_folder` |
+
+`extra["to"]` takes a list when the email has several people in To.
