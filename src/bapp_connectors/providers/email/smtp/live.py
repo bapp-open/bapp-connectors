@@ -21,12 +21,20 @@ from bapp_connectors.providers.email.smtp.errors import (
     MailFolderNotFoundError,
     MailMessageNotFoundError,
     MailSearchNotSupportedError,
+    MailTooBigError,
 )
 from bapp_connectors.providers.email.smtp.folders import own_folders, parse_list, parse_namespace
-from bapp_connectors.providers.email.smtp.live_mappers import SUMMARY_FIELDS, plain_attribute_names, summary
+from bapp_connectors.providers.email.smtp.live_mappers import (
+    SUMMARY_FIELDS,
+    attachment_content,
+    full_message,
+    plain_attribute_names,
+    summary,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from email.message import Message
 
     from bapp_connectors.core.dto import (
         EmailAttachmentContent,
@@ -37,6 +45,7 @@ if TYPE_CHECKING:
     )
 
 PAGE_LIMIT = 50
+MAX_MESSAGE_BYTES = 40 * 1024 * 1024
 #: Messages looked at per folder when putting a conversation together.
 CONVERSATION_LIMIT = 200
 #: imaplib gives up on an answer line over 1,000,000 bytes; the SEARCH answer of a folder with
@@ -242,14 +251,63 @@ class ImapLiveMailbox(LiveMailbox):
             if str(attributes.get("UID", "")).isdigit() and int(attributes["UID"]) in uids:
                 yield {**attributes, "FLAGS": attributes.get("FLAGS") or []}
 
+    @_imap_errors
     def get(self, folder: str, uid: str) -> MailMessage:
-        raise NotImplementedError
+        uidvalidity = self._select(folder)
+        msg, flags = self._download(uid)
+        return full_message(uid, folder, uidvalidity, msg, flags)
 
+    @_imap_errors
     def attachment(self, folder: str, uid: str, attachment_id: str) -> EmailAttachmentContent:
-        raise NotImplementedError
+        self._select(folder)
+        found = attachment_content(uid, attachment_id, self._download(uid)[0])
+        if found is None:
+            raise MailMessageNotFoundError("The message has no such attachment")
+        return found
 
+    def _one(self, uid: str, items: str) -> dict:
+        attributes = next(self._fetch([_uid(uid)], items), None)
+        if attributes is None:
+            raise MailMessageNotFoundError("The message is no longer in this folder")
+        return attributes
+
+    def _download(self, uid: str) -> tuple[Message, list]:
+        size = self._one(uid, "(UID FLAGS RFC822.SIZE)").get("RFC822.SIZE")
+        if not isinstance(size, str) or not size.isdigit() or int(size) > MAX_MESSAGE_BYTES:
+            raise MailTooBigError("The message is too large to open")
+        attributes = self._one(uid, "(UID FLAGS BODY.PEEK[])")
+        raw = attributes.get("BODY[]")
+        if not isinstance(raw, bytes):
+            raise IMAPFetchError("The server did not send the message")
+        return email.message_from_bytes(raw), attributes["FLAGS"]
+
+    # ── Changes ──
+
+    @_imap_errors
     def set_seen(self, folder: str, uid: str, seen: bool) -> None:
-        raise NotImplementedError
+        self._select(folder, readonly=False)
+        self._one(uid, "(UID FLAGS)")
+        self._change("STORE", uid, "+FLAGS" if seen else "-FLAGS", "(\\Seen)")
 
+    @_imap_errors
     def move(self, folder: str, uid: str, target: str) -> None:
-        raise NotImplementedError
+        if all(known.name != target for known in self.folders()):
+            raise MailFolderNotFoundError("The target folder is not in the mailbox")
+        if target == folder:
+            return
+        self._select(folder, readonly=False)
+        self._one(uid, "(UID FLAGS)")
+        if self._supports("MOVE"):
+            self._change("MOVE", uid, self._mailbox(target))
+            return
+        self._change("COPY", uid, self._mailbox(target))
+        self._change("STORE", uid, "+FLAGS", "(\\Deleted)")
+        if self._supports("UIDPLUS"):
+            self._change("EXPUNGE", uid)
+        # Without UIDPLUS a plain EXPUNGE would also remove what others marked as deleted;
+        # the copy left here stays hidden, because lists skip deleted messages.
+
+    def _change(self, command: str, uid: str, *args: str | bytes) -> None:
+        status, _ = self._conn.uid(command, uid, *args)
+        if status != "OK":
+            raise IMAPFetchError(f"The server refused the change ({command})")

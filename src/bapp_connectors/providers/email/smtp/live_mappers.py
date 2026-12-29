@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import mimetypes
 import re
 from datetime import UTC
 from email.errors import HeaderParseError
 from email.header import Header, decode_header
 from email.utils import getaddresses, parsedate_to_datetime
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
-from bapp_connectors.core.dto import EmailAddress, MailSummary
+from bapp_connectors.core.dto import EmailAddress, EmailAttachmentContent, MailAttachment, MailMessage, MailSummary
 from bapp_connectors.providers.email.smtp.client import _decode_bytes, _has_attachments_in_bodystructure
+from bapp_connectors.providers.email.smtp.mappers import _make_attachment_id
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from datetime import datetime
     from email.message import Message
 
@@ -27,8 +31,11 @@ def root_id(message_id: str, in_reply_to: str, references: list[str]) -> str:
 
 
 def header_text(msg: Message, name: str) -> str:
-    """A header as one line of readable text, whatever encoding the sender used."""
-    value = msg.get(name, "")
+    return _plain_text(msg.get(name, ""))
+
+
+def _plain_text(value: str | Header) -> str:
+    """A header value as one line of readable text, whatever encoding the sender used."""
     if not isinstance(value, Header):
         value = re.sub(r"[\r\n]+(?=[ \t])", "", value)
     try:
@@ -45,8 +52,7 @@ def addresses(msg: Message, name: str) -> list[EmailAddress]:
     found = []
     for display, address in getaddresses(raw):
         if address:
-            holder = {"name": display}
-            found.append(EmailAddress(name=header_text(holder, "name"), address=address))  # type: ignore[arg-type]
+            found.append(EmailAddress(name=_plain_text(display), address=address))
     return found
 
 
@@ -113,3 +119,96 @@ def plain_attribute_names(data: list) -> list:
         return _FIELDS_ATTRIBUTE.sub(b"BODY[HEADER]", value) if isinstance(value, bytes) else value
 
     return [(rename(item[0]), *item[1:]) if isinstance(item, tuple) and item else rename(item) for item in data]
+
+
+# ── A whole message ──
+
+
+def _leaves(part: Message) -> Iterator[Message]:
+    """The parts that hold content. A message attached to this one is a single part."""
+    if part.get_content_maintype() == "multipart" and part.is_multipart():
+        for child in part.get_payload():
+            yield from _leaves(child)
+    else:
+        yield part
+
+
+def _content(part: Message) -> bytes:
+    if part.is_multipart():  # message/rfc822
+        return b"\r\n".join(child.as_bytes() for child in part.get_payload())
+    return part.get_payload(decode=True) or b""
+
+
+def _filename(part: Message, position: int) -> str:
+    try:
+        name = part.get_filename()
+    except (LookupError, ValueError):
+        name = None
+    name = re.split(r"[/\\]", _plain_text(name or ""))[-1].strip(". ")
+    if name:
+        return name
+    if part.get_content_type() == "message/rfc822" and part.is_multipart():
+        subject = re.sub(r'[/\\:*?"<>|]+', " ", header_text(part.get_payload(0), "Subject")).strip(". ")
+        return f"{subject or f'attachment-{position}'}.eml"
+    return f"attachment-{position}{mimetypes.guess_extension(part.get_content_type()) or ''}"
+
+
+def _is_text_body(part: Message) -> bool:
+    return (
+        part.get_content_type() in ("text/plain", "text/html")
+        and part.get_content_disposition() != "attachment"
+        and not part.get_filename()
+    )
+
+
+def _attachment_parts(uid: str, msg: Message) -> Iterator[tuple[str, str, Message]]:
+    """(attachment id, file name, part) for everything that is not the text of the message."""
+    for position, part in enumerate(_leaves(msg), 1):
+        if not _is_text_body(part):
+            name = _filename(part, position)
+            yield _make_attachment_id(uid, position, name), name, part
+
+
+def full_message(uid: str, folder: str, uidvalidity: str, msg: Message, flags: list) -> MailMessage:
+    bodies: dict[str, list[str]] = {"text/plain": [], "text/html": []}
+    for part in filter(_is_text_body, _leaves(msg)):
+        bodies[part.get_content_type()].append(_decode_bytes(_content(part), part.get_content_charset()))
+    html = "\n".join(bodies["text/html"])
+    attachments = []
+    for attachment_id, name, part in _attachment_parts(uid, msg):
+        content_id = str(part.get("Content-ID", "")).strip().strip("<>")
+        attachments.append(
+            MailAttachment(
+                attachment_id=attachment_id,
+                filename=name,
+                content_type=part.get_content_type(),
+                size=len(_content(part)),
+                content_id=content_id,
+                inline=bool(content_id) and f"cid:{content_id}" in unquote(html),
+            )
+        )
+    return MailMessage(
+        **summary_fields(uid, folder, msg, flags),
+        has_attachments=any(not attachment.inline for attachment in attachments),
+        uidvalidity=uidvalidity,
+        references=_ids(msg, "References"),
+        bcc=addresses(msg, "Bcc"),
+        reply_to=addresses(msg, "Reply-To"),
+        text_body="\n".join(bodies["text/plain"]),
+        html_body=html,
+        attachments=attachments,
+    )
+
+
+def attachment_content(uid: str, attachment_id: str, msg: Message) -> EmailAttachmentContent | None:
+    for found_id, name, part in _attachment_parts(uid, msg):
+        if found_id == attachment_id:
+            content = _content(part)
+            return EmailAttachmentContent(
+                attachment_id=found_id,
+                filename=name,
+                content_type=part.get_content_type(),
+                size=len(content),
+                content=content,
+            )
+    return None
