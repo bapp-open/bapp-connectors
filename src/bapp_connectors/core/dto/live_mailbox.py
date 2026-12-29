@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
+from pydantic import Field
+
 from .base import BaseDTO
 from .email import EmailAddress
 
@@ -54,6 +56,8 @@ class MailAttachment(BaseDTO):
     size: int
     content_id: str = ""
     inline: bool = False
+    #: Only for inline images: they are part of the text, so they come with it.
+    content: bytes = Field(default=b"", exclude=True, repr=False)
 
 
 class MailMessage(MailSummary):

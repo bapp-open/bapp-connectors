@@ -212,14 +212,17 @@ def full_message(uid: str, folder: str, uidvalidity: str, msg: Message, flags: l
     attachments = []
     for attachment_id, name, part in _attachment_parts(uid, msg):
         content_id = str(part.get("Content-ID", "")).strip().strip("<>")
+        content = _content(part)
+        inline = part.get_content_maintype() == "image" and content_id in placed
         attachments.append(
             MailAttachment(
                 attachment_id=attachment_id,
                 filename=name,
                 content_type=part.get_content_type(),
-                size=len(_content(part)),
+                size=len(content),
                 content_id=content_id,
-                inline=part.get_content_maintype() == "image" and content_id in placed,
+                inline=inline,
+                content=content if inline else b"",
             )
         )
     return MailMessage(
