@@ -143,7 +143,6 @@ class Session:
             answer = self.fake.answers.get(verb) or getattr(self, verb.lower().replace(" ", "_"))(*args) or "OK done"
             self.send(f"{tag} {answer}")
             if verb == "LOGOUT":
-                self.fake.logouts += 1
                 return
 
     # -- session --
@@ -157,6 +156,7 @@ class Session:
         self.fake.logins += 1
 
     def logout(self):
+        self.fake.logouts += 1  # before answering: the client goes on as soon as it reads the answer
         self.send("* BYE")
 
     def namespace(self):
