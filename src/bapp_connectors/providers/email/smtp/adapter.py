@@ -33,12 +33,23 @@ from bapp_connectors.providers.email.smtp.mappers import (
     headers_to_summary,
     message_to_detail,
 )
+from bapp_connectors.providers.email.smtp.sent_copy import is_in_sent, keep_sent_copy
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
     from bapp_connectors.core.capabilities import LiveMailbox
     from bapp_connectors.core.http import ResilientHttpClient
+
+
+def _refused(recipients: dict) -> dict:
+    return {
+        address: {
+            "code": code,
+            "message": detail.decode("utf-8", errors="replace") if isinstance(detail, bytes) else str(detail),
+        }
+        for address, (code, detail) in recipients.items()
+    }
 
 
 class SMTPEmailAdapter(EmailPort, InboxCapability, LiveMailboxCapability):
@@ -175,7 +186,7 @@ class SMTPEmailAdapter(EmailPort, InboxCapability, LiveMailboxCapability):
             rfc_message_id = resolve_message_id(message.extra.get("rfc_message_id", ""))
             report_extra["rfc_message_id"] = rfc_message_id
             report_id = report_id or rfc_message_id
-            to_list = [message.to]
+            to_list = message.extra.get("to") or [message.to]
             cc = message.extra.get("cc", [])
             bcc = message.extra.get("bcc", [])
 
@@ -190,21 +201,24 @@ class SMTPEmailAdapter(EmailPort, InboxCapability, LiveMailboxCapability):
                     }
                 )
 
-            success = self.client.send_email(
-                to=to_list,
-                subject=message.subject,
-                body=message.body,
-                html_body=message.html_body,
-                from_email=message.extra.get("from_email", ""),
-                from_name=message.extra.get("from_name", ""),
-                cc=cc,
-                bcc=bcc,
-                attachments=attachments or None,
-                message_id=rfc_message_id,
-                in_reply_to=message.reply_to,
-                references=message.extra.get("references"),
-                reply_to=message.extra.get("reply_to", ""),
-            )
+            fields = {
+                "to": to_list,
+                "subject": message.subject,
+                "body": message.body,
+                "html_body": message.html_body,
+                "from_email": message.extra.get("from_email", ""),
+                "from_name": message.extra.get("from_name", ""),
+                "cc": cc,
+                "bcc": bcc,
+                "attachments": attachments or None,
+                "message_id": rfc_message_id,
+                "in_reply_to": message.reply_to,
+                "references": message.extra.get("references"),
+                "reply_to": message.extra.get("reply_to", ""),
+            }
+            if message.extra.get("sent_copy"):
+                return self._send_with_copy(fields, report_id, report_extra)
+            success = self.client.send_email(**fields)
 
             return DeliveryReport(
                 message_id=report_id,
@@ -213,22 +227,46 @@ class SMTPEmailAdapter(EmailPort, InboxCapability, LiveMailboxCapability):
                 extra=report_extra,
             )
         except Exception as e:
+            if message.extra.get("sent_copy"):
+                report_extra["outcome"] = "failed"
             if isinstance(e, smtplib.SMTPRecipientsRefused):
-                report_extra["refused_recipients"] = {
-                    address: {
-                        "code": code,
-                        "message": detail.decode("utf-8", errors="replace")
-                        if isinstance(detail, bytes)
-                        else str(detail),
-                    }
-                    for address, (code, detail) in e.recipients.items()
-                }
+                report_extra["refused_recipients"] = _refused(e.recipients)
             return DeliveryReport(
                 message_id=report_id,
                 status=DeliveryStatus.FAILED,
                 error=str(e),
                 extra=report_extra,
             )
+
+    def _send_with_copy(self, fields: dict, report_id: str, extra: dict) -> DeliveryReport:
+        """Send, keep a copy in Sent and report what happened to each.
+
+        `outcome` is "sent", "partial" (some recipients refused), "failed" or "unknown" (the
+        connection broke after the message was handed over, so it must not be sent again blindly).
+        """
+        message = self.client.build_message(**fields)
+        sender = fields["from_email"] or self.client.from_email
+        recipients = [*fields["to"], *(fields["cc"] or []), *(fields["bcc"] or [])]
+        result = self.client.submit(message, sender, recipients)
+        outcome = result.status
+        if result.refused:
+            extra["refused_recipients"] = _refused(result.refused)
+        if outcome == "unknown" and self.imap_client and is_in_sent(self.open_mailbox, extra["rfc_message_id"]):
+            outcome, extra["sent_copy"] = "sent", "existing"
+        elif outcome in ("sent", "partial"):
+            if fields["bcc"]:
+                message["Bcc"] = ", ".join(fields["bcc"])
+            extra["sent_copy"] = (
+                keep_sent_copy(self.open_mailbox, message, extra["rfc_message_id"]) if self.imap_client else "no_folder"
+            )
+        extra["outcome"] = outcome
+        delivered = outcome in ("sent", "partial")
+        return DeliveryReport(
+            message_id=report_id,
+            status=DeliveryStatus.SENT if delivered else DeliveryStatus.FAILED,
+            error="" if delivered else result.error,
+            extra=extra,
+        )
 
     def send_bulk(self, messages: list[OutboundMessage]) -> list[DeliveryReport]:
         """Send multiple email messages in bulk (sequentially)."""

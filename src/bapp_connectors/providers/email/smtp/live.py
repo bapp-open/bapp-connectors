@@ -311,3 +311,12 @@ class ImapLiveMailbox(LiveMailbox):
         status, _ = self._conn.uid(command, uid, *args)
         if status != "OK":
             raise IMAPFetchError(f"The server refused the change ({command})")
+
+    @_imap_errors
+    def append(self, folder: str, message: bytes, *, flags: str = "") -> None:
+        """Put a message in a folder; used for the copy of what was sent."""
+        if all(known.name != folder for known in self.folders()):
+            raise MailFolderNotFoundError("This folder is not in the mailbox")
+        status, _ = self._conn.append(self._mailbox(folder), flags, None, message)
+        if status != "OK":
+            raise IMAPFetchError("The server did not take the message")

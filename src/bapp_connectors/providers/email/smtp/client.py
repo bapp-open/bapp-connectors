@@ -14,6 +14,7 @@ import logging
 import re
 import smtplib
 import socket
+from dataclasses import dataclass, field
 from email import policy
 from email.header import decode_header
 from email.message import EmailMessage
@@ -69,6 +70,15 @@ def _reference_ids(value: list[str] | str | None) -> list[str]:
             raise ValueError("Invalid References: empty message identifier")
         ids.append(resolve_message_id(item))
     return ids
+
+
+@dataclass(frozen=True)
+class SubmitOutcome:
+    """What the server did with a message: "sent", "partial", "failed" or "unknown"."""
+
+    status: str
+    refused: dict[str, tuple[int, bytes]] = field(default_factory=dict)
+    error: str = ""
 
 
 class SMTPClient:
@@ -215,6 +225,60 @@ class SMTPClient:
             True if SMTP accepted all recipients, without confirming delivery.
             SMTP errors (including partial recipient refusals) are raised.
         """
+        msg = self.build_message(
+            to,
+            subject,
+            body,
+            html_body,
+            from_email,
+            cc,
+            bcc,
+            attachments,
+            from_name,
+            message_id=message_id,
+            in_reply_to=in_reply_to,
+            references=references,
+            reply_to=reply_to,
+        )
+        sender = from_email or self.from_email
+
+        # Build recipient list
+        all_recipients = list(to)
+        if cc:
+            all_recipients.extend(cc)
+        if bcc:
+            all_recipients.extend(bcc)
+
+        # Serialize before connecting so invalid headers never reach the transport.
+        raw = msg.as_string()
+        connection = self._connect()
+        try:
+            refused = connection.sendmail(sender, all_recipients, raw)
+            if refused:
+                raise smtplib.SMTPRecipientsRefused(refused)
+            return True
+        finally:
+            with contextlib.suppress(Exception):
+                connection.quit()
+
+    def build_message(
+        self,
+        to: list[str],
+        subject: str,
+        body: str = "",
+        html_body: str = "",
+        from_email: str = "",
+        cc: list[str] | None = None,
+        bcc: list[str] | None = None,
+        attachments: list[dict] | None = None,
+        from_name: str = "",
+        *,
+        message_id: str = "",
+        in_reply_to: str = "",
+        references: list[str] | str | None = None,
+        reply_to: str = "",
+    ) -> EmailMessage:
+        """The message `send_email` submits. `bcc` is checked but never written in it."""
         sender = from_email or self.from_email
         sender_name = from_name or self.from_name
         for name, value in [("From", sender), ("From name", sender_name), ("Subject", subject), ("Reply-To", reply_to)]:
@@ -279,25 +343,30 @@ class SMTPClient:
                     filename=filename,
                     cte="base64",
                 )
+        return msg
 
-        # Build recipient list
-        all_recipients = list(to)
-        if cc:
-            all_recipients.extend(cc)
-        if bcc:
-            all_recipients.extend(bcc)
-
-        # Serialize before connecting so invalid headers never reach the transport.
-        raw = msg.as_string()
-        connection = self._connect()
+    def submit(self, message: EmailMessage, sender: str, recipients: list[str]) -> SubmitOutcome:
+        """Hand a built message over and tell exactly how far it got; never raises for a delivery problem."""
+        raw = message.as_bytes()
         try:
-            refused = connection.sendmail(sender, all_recipients, raw)
-            if refused:
-                raise smtplib.SMTPRecipientsRefused(refused)
-            return True
+            connection = self._connect()
+        except (OSError, smtplib.SMTPException) as exc:
+            return SubmitOutcome("failed", error=str(exc) or type(exc).__name__)
+        try:
+            refused = connection.sendmail(sender, recipients, raw)
+            return SubmitOutcome("partial" if refused else "sent", refused=refused)
+        except smtplib.SMTPRecipientsRefused as exc:
+            return SubmitOutcome("failed", refused=exc.recipients, error=str(exc))
+        except smtplib.SMTPException as exc:  # before OSError, which it extends
+            lost = isinstance(exc, smtplib.SMTPServerDisconnected)
+            return SubmitOutcome("unknown" if lost else "failed", error=str(exc) or type(exc).__name__)
+        except OSError as exc:
+            # The server may already have taken the message; only it knows.
+            return SubmitOutcome("unknown", error=str(exc) or type(exc).__name__)
         finally:
             with contextlib.suppress(Exception):
                 connection.quit()
+
 
 
 def _decode_bytes(data: bytes, charset: str | None) -> str:
