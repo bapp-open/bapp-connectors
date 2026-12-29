@@ -16,7 +16,9 @@ from typing import TYPE_CHECKING
 from bapp_connectors.core.errors import (
     AuthenticationError,
     ConnectorError,
+    PermanentProviderError,
     ProviderError,
+    UnsupportedFeatureError,
 )
 
 if TYPE_CHECKING:
@@ -355,3 +357,22 @@ def describe_imap_failure(
     return failure(
         "failed", f"The connection to {where} failed while {step}: {_server_text(exc) or type(exc).__name__}."
     )
+
+
+# ── Live mailbox ──
+
+
+class MailFolderNotFound(PermanentProviderError):
+    """The folder does not exist, or is not one of the account's own folders."""
+
+
+class MailMessageNotFound(PermanentProviderError):
+    """The message (or one of its attachments) is no longer in the folder."""
+
+
+class MailTooBig(PermanentProviderError):
+    """The message is larger than a live read brings over."""
+
+
+class MailSearchNotSupported(UnsupportedFeatureError):
+    """The server cannot search for this text."""

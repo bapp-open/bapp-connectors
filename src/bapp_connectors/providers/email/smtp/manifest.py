@@ -2,7 +2,7 @@
 SMTP email provider manifest — declares capabilities, auth, and configuration.
 """
 
-from bapp_connectors.core.capabilities import InboxCapability
+from bapp_connectors.core.capabilities import InboxCapability, LiveMailboxCapability
 from bapp_connectors.core.manifest import (
     AuthConfig,
     CredentialField,
@@ -121,7 +121,7 @@ manifest = ProviderManifest(
             ),
         ],
     ),
-    capabilities=[EmailPort, InboxCapability],
+    capabilities=[EmailPort, InboxCapability, LiveMailboxCapability],
     rate_limit=RateLimitConfig(
         requests_per_second=10,
         burst=20,

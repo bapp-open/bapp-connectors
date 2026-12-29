@@ -50,6 +50,7 @@ from .email import (
 from .feed import FeedResult, FeedUploadResult, FeedValidationError, FeedValidationResult, FeedWarning
 from .financial import FinancialInvoice, FinancialInvoiceLine, FinancialTransaction, FinancialTransactionType
 from .hosting import HostingAccount, HostingDomain, HostingResource, Mailbox, PanelLink
+from .live_mailbox import FolderRole, MailAttachment, MailFolder, MailMessage, MailPage, MailSummary
 from .llm import (
     ChatMessage,
     ChatRole,
@@ -179,6 +180,7 @@ __all__ = [
     "FinancialTransaction",
     "FinancialTransactionType",
     "FinishReason",
+    "FolderRole",
     "HostingAccount",
     "HostingDomain",
     "HostingResource",
@@ -194,6 +196,11 @@ __all__ = [
     "IssueDraft",
     "LLMChunk",
     "LLMResponse",
+    "MailAttachment",
+    "MailFolder",
+    "MailMessage",
+    "MailPage",
+    "MailSummary",
     "Mailbox",
     "MergeRequest",
     "MessageAttachment",

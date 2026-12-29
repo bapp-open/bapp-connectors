@@ -13,6 +13,7 @@ from .inbox import InboxCapability
 from .invoice_attach import InvoiceAttachmentCapability
 from .issue_management import IssueManagementCapability
 from .issue_triage import IssueTriageCapability
+from .live_mailbox import LiveMailbox, LiveMailboxCapability
 from .mailbox import MailboxCapability
 from .oauth import OAuthCapability, OAuthTokens
 from .order_amounts import OrderAmountCapability, OrderAmounts, OrderLineAmounts
@@ -70,6 +71,8 @@ __all__ = [
     "InvoiceAttachmentCapability",
     "IssueManagementCapability",
     "IssueTriageCapability",
+    "LiveMailbox",
+    "LiveMailboxCapability",
     "MailboxCapability",
     "OAuthCapability",
     "OAuthTokens",

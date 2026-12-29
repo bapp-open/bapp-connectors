@@ -11,7 +11,7 @@ import smtplib
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from bapp_connectors.core.capabilities import InboxCapability
+from bapp_connectors.core.capabilities import InboxCapability, LiveMailboxCapability
 from bapp_connectors.core.dto import (
     ConnectionTestResult,
     DeliveryReport,
@@ -21,10 +21,12 @@ from bapp_connectors.core.dto import (
     EmailSummary,
     OutboundMessage,
 )
+from bapp_connectors.core.errors import ConfigurationError
 from bapp_connectors.core.ports import EmailPort
 from bapp_connectors.providers.email.inbox_ai import IMAP_UID, InboxAiClient
 from bapp_connectors.providers.email.smtp.client import IMAPClient, SMTPClient, resolve_message_id
 from bapp_connectors.providers.email.smtp.errors import ConnectionCheckError, classify_imap_error
+from bapp_connectors.providers.email.smtp.live import open_live_mailbox
 from bapp_connectors.providers.email.smtp.manifest import manifest
 from bapp_connectors.providers.email.smtp.mappers import (
     extract_attachment_content,
@@ -33,16 +35,20 @@ from bapp_connectors.providers.email.smtp.mappers import (
 )
 
 if TYPE_CHECKING:
+    from contextlib import AbstractContextManager
+
+    from bapp_connectors.core.capabilities import LiveMailbox
     from bapp_connectors.core.http import ResilientHttpClient
 
 
-class SMTPEmailAdapter(EmailPort, InboxCapability):
+class SMTPEmailAdapter(EmailPort, InboxCapability, LiveMailboxCapability):
     """
     SMTP email adapter.
 
     Implements:
     - EmailPort: send, send_bulk
     - InboxCapability: fetch_messages, get_message, download_attachment (requires IMAP credentials)
+    - LiveMailboxCapability: open_mailbox (requires IMAP credentials)
 
     Note: This adapter uses smtplib/imaplib directly. The http_client parameter
     is accepted for interface compatibility but not used.
@@ -315,3 +321,11 @@ class SMTPEmailAdapter(EmailPort, InboxCapability):
             imap.set_seen(message_id, seen=read, folder=folder)
         except Exception as e:
             raise classify_imap_error(e) from e
+
+    # ── LiveMailboxCapability ──
+
+    def open_mailbox(self, *, timeout: int = 10) -> AbstractContextManager[LiveMailbox]:
+        """Open one IMAP session for everything done inside the `with` block."""
+        if self.imap_client is None:
+            raise ConfigurationError("This connection only sends email: IMAP is off or has no host.")
+        return open_live_mailbox(self.imap_client, timeout=timeout)
